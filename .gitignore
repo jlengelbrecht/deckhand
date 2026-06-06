@@ -1,0 +1,32 @@
+# --- Dependencies ---
+node_modules/
+.pnpm-store/
+
+# --- Build output ---
+dist/
+build/
+.turbo/
+*.tsbuildinfo
+
+# --- Env / secrets ---
+.env
+.env.*
+!.env.example
+
+# --- BMad framework + planning tooling (local-only, not versioned) ---
+_bmad/
+_bmad-output/
+
+# --- Claude Code / agent tooling ---
+.claude/
+CLAUDE.md.local
+
+# --- Playwright MCP scratch ---
+.playwright-mcp/
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+*.log
+.idea/
+.vscode/

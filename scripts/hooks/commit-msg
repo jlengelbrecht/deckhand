@@ -1,0 +1,28 @@
+#!/bin/bash
+# Deckhand commit-msg hook — strips AI-tool attribution from commit messages.
+# Zero AI attribution is a hard project invariant (see CONTRIBUTING.md).
+# Covers all known AI coding tools. Portable across macOS and Linux.
+#
+# Install:  scripts/hooks/install-hooks.sh
+#   (or)    cp scripts/hooks/commit-msg .git/hooks/commit-msg && chmod +x .git/hooks/commit-msg
+
+MSG_FILE="$1"
+[ -f "$MSG_FILE" ] || exit 0
+
+# AI tool names — KEEP IN SYNC with .github/workflows/attribution-check.yml.
+# Character-class case handling because `sed -E -i` is not portably
+# case-insensitive across macOS/Linux.
+AI_TOOLS="[Cc]laude|[Aa]nthropic|[Cc]opilot|[Cc]hat[Gg][Pp][Tt]|[Oo]pen[Aa][Ii]|[Cc]ursor|[Ww]indsurf|[Cc]odeium|[Cc]ode[Ww]hisperer|[Aa]mazon\.[Qq]|[Gg]emini|[Jj]et[Bb]rains\.[Aa][Ii]|[Tt]abnine|[Ss]ourcegraph|[Cc]ody|[Dd]evin|[Aa]ider|[Cc]odex|\\[bot\\]|noreply@"
+
+# 1. Strip Co-Authored-By trailers referencing AI tools / bot accounts.
+sed -E -i.bak "/^Co-[Aa]uthored-[Bb]y:.*(${AI_TOOLS})/d" "$MSG_FILE" && rm -f "$MSG_FILE.bak"
+
+# 2. Strip alternative attribution trailer formats.
+sed -E -i.bak '/^([Aa]uthored-[Bb]y:|[Gg]enerated-[Bb]y:|AI-[Gg]enerated-[Bb]y:)/d' "$MSG_FILE" && rm -f "$MSG_FILE.bak"
+
+# 3. Strip "Generated with <AI tool>" footers and robot-emoji generator lines.
+sed -E -i.bak "/[Gg]enerated with.*(${AI_TOOLS})/d" "$MSG_FILE" && rm -f "$MSG_FILE.bak"
+sed -E -i.bak '/🤖/d' "$MSG_FILE" && rm -f "$MSG_FILE.bak"
+
+# 4. Collapse trailing blank lines left behind (perl ships with git everywhere).
+perl -0777 -pi -e 's/\n{2,}\z/\n/' "$MSG_FILE"
