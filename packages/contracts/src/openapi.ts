@@ -155,6 +155,116 @@ export function buildOpenApiDocument(): Record<string, unknown> {
           },
         },
       },
+      // --- Host registry (FR-3, dual-guard, hosts:read/write) ----------------
+      '/api/v1/hosts': {
+        post: {
+          operationId: 'createHost',
+          summary: 'Register a Dev VM',
+          security: SESSION_OR_TOKEN,
+          requestBody: { content: json('HostCreateRequest') },
+          responses: {
+            '201': { description: 'Registered host', content: json('HostSummary') },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (hosts:write)', content: problem },
+            '409': { description: 'Host name already registered', content: problem },
+          },
+        },
+        get: {
+          operationId: 'listHosts',
+          summary: 'List the registered hosts',
+          security: SESSION_OR_TOKEN,
+          responses: {
+            '200': {
+              description: 'Hosts',
+              content: { 'application/json': { schema: { type: 'array', items: ref('HostSummary') } } },
+            },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (hosts:read)', content: problem },
+          },
+        },
+      },
+      '/api/v1/hosts/{hostId}': {
+        get: {
+          operationId: 'getHost',
+          summary: 'Resolve a single host',
+          security: SESSION_OR_TOKEN,
+          parameters: [{ name: 'hostId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Host', content: json('HostSummary') },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (hosts:read)', content: problem },
+            '404': { description: 'No such host', content: problem },
+          },
+        },
+        delete: {
+          operationId: 'deleteHost',
+          summary: 'Deregister a host (refused if bound to a project)',
+          security: SESSION_OR_TOKEN,
+          parameters: [{ name: 'hostId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '204': { description: 'Deregistered' },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (hosts:write)', content: problem },
+            '404': { description: 'No such host', content: problem },
+            '409': { description: 'Host is bound to one or more projects', content: problem },
+          },
+        },
+      },
+      // --- Project registry (FR-3, dual-guard, projects:read/write) ----------
+      '/api/v1/projects': {
+        post: {
+          operationId: 'createProject',
+          summary: 'Bind a project to a repo, host(s), and a Framework',
+          security: SESSION_OR_TOKEN,
+          requestBody: { content: json('ProjectCreateRequest') },
+          responses: {
+            '201': { description: 'Bound project', content: json('ProjectSummary') },
+            '400': { description: 'References an unknown host', content: problem },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (projects:write)', content: problem },
+            '409': { description: 'Project name already registered', content: problem },
+          },
+        },
+        get: {
+          operationId: 'listProjects',
+          summary: 'List the registered projects',
+          security: SESSION_OR_TOKEN,
+          responses: {
+            '200': {
+              description: 'Projects',
+              content: { 'application/json': { schema: { type: 'array', items: ref('ProjectSummary') } } },
+            },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (projects:read)', content: problem },
+          },
+        },
+      },
+      '/api/v1/projects/{projectId}': {
+        get: {
+          operationId: 'getProject',
+          summary: 'Resolve a single project',
+          security: SESSION_OR_TOKEN,
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Project', content: json('ProjectSummary') },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (projects:read)', content: problem },
+            '404': { description: 'No such project', content: problem },
+          },
+        },
+        delete: {
+          operationId: 'deleteProject',
+          summary: 'Delete a project (cascades its host bindings)',
+          security: SESSION_OR_TOKEN,
+          parameters: [{ name: 'projectId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '204': { description: 'Deleted' },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (projects:write)', content: problem },
+            '404': { description: 'No such project', content: problem },
+          },
+        },
+      },
       // --- Representative scoped resource (FR-9, dual-guard) ------------------
       '/api/v1/identity': {
         get: {

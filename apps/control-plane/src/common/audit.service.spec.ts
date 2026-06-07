@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { describe, expect, it } from 'vitest';
-import type { PrismaService } from '../../db/prisma.service.js';
+import type { PrismaService } from '../db/prisma.service.js';
 import { AuditService } from './audit.service.js';
 
 interface Entry { id: string; actor: string; action: string; target: string | null; metadata?: object }

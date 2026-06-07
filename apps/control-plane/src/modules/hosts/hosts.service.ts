@@ -1,0 +1,137 @@
+import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { Prisma } from '@deckhand/db';
+import {
+  type HostCreateRequest,
+  type HostReachability,
+  type HostSummary,
+  id,
+} from '@deckhand/contracts';
+import { PrismaService } from '../../db/prisma.service.js';
+import { AuditService } from '../../common/audit.service.js';
+import { problem } from '../../common/problem.js';
+
+interface HostRow {
+  id: string;
+  name: string;
+  address: string;
+  reachability: string;
+  agentId: string | null;
+  lastSeenAt: Date | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+function toSummary(row: HostRow): HostSummary {
+  return {
+    id: row.id,
+    name: row.name,
+    address: row.address,
+    reachability: row.reachability as HostReachability,
+    agentId: row.agentId,
+    lastSeenAt: row.lastSeenAt ? row.lastSeenAt.toISOString() : null,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+/**
+ * Host registry (FR-3; Story 1.6). The operator registers a Dev VM by name +
+ * address; the registry records reachability + Per-Host Agent association and
+ * surfaces health. The Agent and its live connectivity are Epic 2 (FR-4) — in v1
+ * `reachability` defaults to "unknown" and `agentId`/`lastSeenAt` stay null until
+ * an Agent connects. Issue/delete are audited; unknown ids are refused with an
+ * RFC 9457 body (AC3), never a silent no-op.
+ */
+@Injectable()
+export class HostsService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly audit: AuditService,
+  ) {}
+
+  /** Register a Dev VM. Name must be unique per operator. */
+  async create(operatorId: string, input: HostCreateRequest): Promise<HostSummary> {
+    const existing = await this.prisma.client.host.findFirst({
+      where: { operatorId, name: input.name },
+    });
+    if (existing) {
+      throw new ConflictException(
+        problem(409, 'Conflict', 'A host with that name is already registered.'),
+      );
+    }
+    const hostId = id.host.generate();
+    let row;
+    try {
+      row = await this.prisma.client.host.create({
+        data: { id: hostId, operatorId, name: input.name, address: input.address },
+      });
+    } catch (err) {
+      // The pre-check above wins the common case; the `@@unique([operatorId, name])`
+      // constraint is the backstop for a concurrent same-name create (TOCTOU).
+      // Map it to the same 409 rather than leaking a raw 500 (AC3 — clear reason).
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+        throw new ConflictException(
+          problem(409, 'Conflict', 'A host with that name is already registered.'),
+        );
+      }
+      throw err;
+    }
+    await this.audit.record({
+      actor: operatorId,
+      action: 'host.created',
+      target: hostId,
+      metadata: { name: input.name },
+    });
+    return toSummary(row);
+  }
+
+  /** List the operator's hosts, newest first. */
+  async list(operatorId: string): Promise<HostSummary[]> {
+    const rows = await this.prisma.client.host.findMany({
+      where: { operatorId },
+      orderBy: { createdAt: 'desc' },
+    });
+    return rows.map(toSummary);
+  }
+
+  /** Resolve a single host, or refuse with 404 (AC3). */
+  async get(operatorId: string, hostId: string): Promise<HostSummary> {
+    const row = await this.prisma.client.host.findFirst({ where: { id: hostId, operatorId } });
+    if (!row) {
+      throw new NotFoundException(problem(404, 'Not Found', 'No such host.'));
+    }
+    return toSummary(row);
+  }
+
+  /**
+   * Deregister a host. Refuses (409) if the host is bound to any project — the
+   * operator must unbind first so a project never dangles a missing host
+   * (mirrors the DB `onDelete: Restrict`). 404 if the host is unknown.
+   */
+  async remove(operatorId: string, hostId: string): Promise<void> {
+    const row = await this.prisma.client.host.findFirst({ where: { id: hostId, operatorId } });
+    if (!row) {
+      throw new NotFoundException(problem(404, 'Not Found', 'No such host.'));
+    }
+    const bound = await this.prisma.client.projectHost.count({ where: { hostId } });
+    if (bound > 0) {
+      throw new ConflictException(
+        problem(409, 'Conflict', 'Host is bound to one or more projects; unbind them first.'),
+      );
+    }
+    try {
+      await this.prisma.client.host.delete({ where: { id: hostId } });
+    } catch (err) {
+      // The bound-count pre-check wins the common case; the FK `onDelete: Restrict`
+      // is the backstop for a project that binds this host between the count and
+      // the delete (TOCTOU). Map it to the same 409 rather than a raw 500.
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2003') {
+        throw new ConflictException(
+          problem(409, 'Conflict', 'Host is bound to one or more projects; unbind them first.'),
+        );
+      }
+      throw err;
+    }
+    await this.audit.record({ actor: operatorId, action: 'host.deleted', target: hostId });
+  }
+}

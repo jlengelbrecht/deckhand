@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { ConflictException, UnauthorizedException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import type { PrismaService } from '../../db/prisma.service.js';
-import { AuditService } from './audit.service.js';
+import { AuditService } from '../../common/audit.service.js';
 import { AuthService } from './auth.service.js';
 import { SessionService } from './session.service.js';
 import { TotpService } from './totp.service.js';

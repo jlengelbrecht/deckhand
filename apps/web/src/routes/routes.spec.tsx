@@ -16,6 +16,13 @@ vi.mock('@/features/auth/auth-api', () => ({
   logout: () => Promise.resolve(),
 }));
 
+// Settings is the registry (Story 1.6) — it fetches hosts/projects. Mock the
+// data layer as empty so the surface shows its onboarding empty state.
+vi.mock('@/features/registry/registry-api', () => ({
+  getHosts: () => Promise.resolve([]),
+  getProjects: () => Promise.resolve([]),
+}));
+
 async function renderApp(initialPath = '/portfolio'): Promise<void> {
   const router = createAppRouter(createMemoryHistory({ initialEntries: [initialPath] }));
   await router.load();
@@ -33,11 +40,12 @@ describe('shell routes', () => {
     ['/portfolio', 'Portfolio', 'No projects yet.'],
     ['/sessions', 'Sessions', 'No active sessions.'],
     ['/decisions', 'Decisions', 'Nothing needs you right now.'],
-    ['/settings', 'Settings', 'No hosts registered.'],
+    ['/settings', 'Settings', 'No hosts registered yet.'],
   ])('renders %s with its display title + empty state', async (path, title, empty) => {
     await renderApp(path);
     expect(screen.getByRole('heading', { level: 1, name: title })).toBeInTheDocument();
-    expect(screen.getByText(empty)).toBeInTheDocument();
+    // Settings resolves its empty state asynchronously (it fetches the registry).
+    expect(await screen.findByText(empty)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: title })).toHaveAttribute('aria-current', 'page');
   });
 

@@ -12,7 +12,7 @@ import type {
 import { type AuthSession, id, type TotpEnrollment } from '@deckhand/contracts';
 import { problem } from '../../common/problem.js';
 import { PrismaService } from '../../db/prisma.service.js';
-import { AuditService } from './audit.service.js';
+import { AuditService } from '../../common/audit.service.js';
 import { SessionService } from './session.service.js';
 import { TotpService } from './totp.service.js';
 import { WebAuthnService } from './webauthn.service.js';

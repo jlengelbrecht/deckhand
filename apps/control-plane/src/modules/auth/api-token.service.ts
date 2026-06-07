@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { type ApiScope, id, type TokenIssued, type TokenSummary } from '@deckhand/contracts';
 import { PrismaService } from '../../db/prisma.service.js';
-import { AuditService } from './audit.service.js';
+import { AuditService } from '../../common/audit.service.js';
 import { generateSessionSecret, hashToken } from './auth-crypto.js';
 
 /** The principal an authenticated scoped token resolves to. */

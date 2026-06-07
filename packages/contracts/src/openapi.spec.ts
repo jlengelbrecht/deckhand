@@ -59,6 +59,30 @@ describe('Zod -> OpenAPI pipeline', () => {
     expect(at(doc, 'paths', '/health', 'get', 'security')).toBeUndefined();
   });
 
+  it('registers the host/project registry DTOs (Story 1.6)', () => {
+    const doc = buildOpenApiDocument();
+    expect(at(doc, 'components', 'schemas', 'HostCreateRequest')).toBeDefined();
+    expect(at(doc, 'components', 'schemas', 'HostSummary')).toBeDefined();
+    expect(at(doc, 'components', 'schemas', 'ProjectCreateRequest')).toBeDefined();
+    expect(at(doc, 'components', 'schemas', 'ProjectSummary')).toBeDefined();
+  });
+
+  it('exposes the registry paths under dual auth (Story 1.6)', () => {
+    const doc = buildOpenApiDocument();
+    expect(at(doc, 'paths', '/api/v1/hosts', 'post', 'operationId')).toBe('createHost');
+    expect(at(doc, 'paths', '/api/v1/hosts', 'get', 'operationId')).toBe('listHosts');
+    expect(at(doc, 'paths', '/api/v1/hosts/{hostId}', 'delete', 'operationId')).toBe('deleteHost');
+    expect(at(doc, 'paths', '/api/v1/projects', 'post', 'operationId')).toBe('createProject');
+    expect(at(doc, 'paths', '/api/v1/projects/{projectId}', 'get', 'operationId')).toBe('getProject');
+    // Registry is dual-auth (operator session OR scoped token) and declares its refusals.
+    expect(at(doc, 'paths', '/api/v1/hosts', 'post', 'security')).toEqual([
+      { operatorSession: [] },
+      { scopedToken: [] },
+    ]);
+    expect(at(doc, 'paths', '/api/v1/projects', 'post', 'responses', '400')).toBeDefined();
+    expect(at(doc, 'paths', '/api/v1/hosts/{hostId}', 'delete', 'responses', '409')).toBeDefined();
+  });
+
   it('serializes deterministically (byte-stable across runs)', () => {
     const a = serializeOpenApiDocument(buildOpenApiDocument());
     const b = serializeOpenApiDocument(buildOpenApiDocument());

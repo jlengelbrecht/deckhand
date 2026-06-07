@@ -1,8 +1,8 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
-import { PrismaService } from '../../db/prisma.service.js';
+import { PrismaService } from '../db/prisma.service.js';
 
-/** A single auditable auth event (NFR-4). Never carry secrets/tokens/codes. */
+/** A single auditable event (NFR-4). Never carry secrets/tokens/codes. */
 export interface AuditEvent {
   /** Operator id, or 'anonymous' for pre-auth events. */
   actor: string;
@@ -16,8 +16,8 @@ export interface AuditEvent {
  * Writes append-only audit rows (NFR-4). The `deckhand_app` runtime role has
  * INSERT/SELECT on `audit_log_entries` (never UPDATE/DELETE). Auditing must not
  * break the auth path, so a write failure is logged and swallowed rather than
- * surfaced to the operator. (Candidate to promote to `common/` when more domains
- * need it — kept in the auth module for Story 1.4 scope.)
+ * surfaced to the operator. Promoted to `common/` in Story 1.6 — now shared by
+ * the auth, hosts, and projects domains.
  */
 @Injectable()
 export class AuditService {

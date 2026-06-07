@@ -48,6 +48,14 @@ export default defineConfig({
       dependencies: ['auth'],
       use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
     },
+    {
+      // Host & multi-project registry journey (Story 1.6): operator registers a
+      // host, binds projects, and unknown-host binding is refused.
+      name: 'registry',
+      testMatch: /registry\.spec\.ts/,
+      dependencies: ['auth'],
+      use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
+    },
   ],
   webServer: [
     {

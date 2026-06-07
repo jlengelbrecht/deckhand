@@ -11,7 +11,8 @@ import {
 
 describe('scoped-token DTOs (Story 1.5)', () => {
   it('defines the v1 scope vocabulary', () => {
-    expect([...API_SCOPES].sort()).toEqual(['identity:read', 'tokens:read']);
+    expect(API_SCOPES).toContain('identity:read');
+    expect(API_SCOPES).toContain('tokens:read');
     expect(apiScopeSchema.parse('identity:read')).toBe('identity:read');
     expect(() => apiScopeSchema.parse('sessions:write')).toThrow();
   });

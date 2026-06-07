@@ -8,6 +8,8 @@ import type { Env } from './config/env.js';
 import { DbModule } from './db/db.module.js';
 import { DatabaseHealthService } from './health/db.health.js';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { HostsModule } from './modules/hosts/hosts.module.js';
+import { ProjectsModule } from './modules/projects/projects.module.js';
 import { RealtimeModule } from './modules/realtime/realtime.module.js';
 
 /**
@@ -22,7 +24,14 @@ export class AppModule {
   static forRoot(env: Env): DynamicModule {
     return {
       module: AppModule,
-      imports: [ConfigModule.forRoot(env), DbModule, AuthModule, RealtimeModule],
+      imports: [
+        ConfigModule.forRoot(env),
+        DbModule,
+        AuthModule,
+        HostsModule,
+        ProjectsModule,
+        RealtimeModule,
+      ],
       controllers: [AppController],
       providers: [
         DatabaseHealthService,

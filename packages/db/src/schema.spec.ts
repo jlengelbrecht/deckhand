@@ -104,4 +104,39 @@ describe('Prisma schema contract', () => {
     expect(tokenBlock).toMatch(/scopes/);
     expect(tokenBlock).not.toMatch(/@@map\("operator_sessions"\)/);
   });
+
+  // --- Story 1.6 host & multi-project registry (FR-3) --------------------
+  it('declares the host registry keyed to an operator, name-unique per operator', () => {
+    expect(schema).toMatch(/model Host\s*{/);
+    expect(schema).toMatch(/@@map\("hosts"\)/);
+    expect(schema).toMatch(/operatorId\s+String\s+@map\("operator_id"\)/);
+    expect(schema).toMatch(/reachability\s+String\s+@default\("unknown"\)/);
+    expect(schema).toMatch(/agentId\s+String\?\s*@map\("agent_id"\)/);
+    expect(schema).toMatch(/lastSeenAt\s+DateTime\?\s*@map\("last_seen_at"\)/);
+    const hostBlock = schema.match(/model Host\s*{[\s\S]*?@@map\("hosts"\)\s*}/)?.[0] ?? '';
+    expect(hostBlock).toMatch(/@@unique\(\[operatorId, name\]\)/);
+  });
+
+  it('declares the project registry bound to a repo + framework, name-unique per operator', () => {
+    expect(schema).toMatch(/model Project\s*{/);
+    expect(schema).toMatch(/@@map\("projects"\)/);
+    expect(schema).toMatch(/repoUrl\s+String\s+@map\("repo_url"\)/);
+    expect(schema).toMatch(/framework\s+String/);
+    const projectBlock = schema.match(/model Project\s*{[\s\S]*?@@map\("projects"\)\s*}/)?.[0] ?? '';
+    expect(projectBlock).toMatch(/@@unique\(\[operatorId, name\]\)/);
+  });
+
+  it('declares the project↔host join (cascade from project, restrict from host)', () => {
+    expect(schema).toMatch(/model ProjectHost\s*{/);
+    expect(schema).toMatch(/@@map\("project_hosts"\)/);
+    const joinBlock = schema.match(/model ProjectHost\s*{[\s\S]*?@@map\("project_hosts"\)\s*}/)?.[0] ?? '';
+    expect(joinBlock).toMatch(/@@unique\(\[projectId, hostId\]\)/);
+    expect(joinBlock).toMatch(/references:\s*\[id\],\s*onDelete:\s*Cascade/);
+    expect(joinBlock).toMatch(/references:\s*\[id\],\s*onDelete:\s*Restrict/);
+  });
+
+  it('keeps the registry tables distinct from the coding Session entity (ses_)', () => {
+    // hosts/projects (FR-3) are not the Epic-2 coding Session domain.
+    expect(schema).not.toMatch(/@@map\("sessions"\)/);
+  });
 });

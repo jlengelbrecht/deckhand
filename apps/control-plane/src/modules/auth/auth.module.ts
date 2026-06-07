@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
+import { AuditModule } from '../../common/audit.module.js';
 import { ApiTokenService } from './api-token.service.js';
-import { AuditService } from './audit.service.js';
 import { AuthController } from './auth.controller.js';
 import { AuthService } from './auth.service.js';
 import { IdentityController } from './identity.controller.js';
@@ -16,15 +16,9 @@ import { WebAuthnService } from './webauthn.service.js';
  * bearer token.
  */
 @Module({
+  imports: [AuditModule],
   controllers: [AuthController, TokenController, IdentityController],
-  providers: [
-    AuthService,
-    WebAuthnService,
-    TotpService,
-    SessionService,
-    ApiTokenService,
-    AuditService,
-  ],
+  providers: [AuthService, WebAuthnService, TotpService, SessionService, ApiTokenService],
   exports: [SessionService, ApiTokenService],
 })
 export class AuthModule {}

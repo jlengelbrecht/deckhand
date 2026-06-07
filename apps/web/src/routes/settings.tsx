@@ -1,16 +1,13 @@
-import { PlusIcon } from 'lucide-react';
-import { EmptyState } from '@/components/empty-state';
+import { RegistryView } from '@/features/registry/registry-view';
 import { Surface } from '@/components/layout/surface';
 
-// FR-3 host & project registry lands in Story 1.6; shell renders its empty
-// state with the same primary onboarding action as Portfolio.
+// FR-3 host & project registry (Story 1.6). The Settings surface is the
+// Registry: register Dev VMs, bind projects to a repo + host(s) + Framework,
+// with staged empty-state onboarding (UX-DR13/UX-DR17).
 export function SettingsRoute(): React.JSX.Element {
   return (
     <Surface title="Settings">
-      <EmptyState
-        title="No hosts registered."
-        action={{ label: 'Register a host', icon: PlusIcon }}
-      />
+      <RegistryView />
     </Surface>
   );
 }

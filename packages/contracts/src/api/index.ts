@@ -83,7 +83,14 @@ export const principalKindSchema = z.enum(['operator-session', 'scoped-token']);
 export type PrincipalKind = z.infer<typeof principalKindSchema>;
 
 /** The scope vocabulary for scoped tokens. Operator sessions hold all scopes. */
-export const API_SCOPES = ['identity:read', 'tokens:read'] as const;
+export const API_SCOPES = [
+  'identity:read',
+  'tokens:read',
+  'hosts:read',
+  'hosts:write',
+  'projects:read',
+  'projects:write',
+] as const;
 export const apiScopeSchema = z.enum(API_SCOPES);
 export type ApiScope = z.infer<typeof apiScopeSchema>;
 
@@ -134,6 +141,66 @@ export const identityResponseSchema = z.object({
 });
 export type IdentityResponse = z.infer<typeof identityResponseSchema>;
 
+// --- Host & multi-project registry (FR-3; Story 1.6) -----------------------
+// The operator registers Dev VMs (hosts) and binds projects to a repo, host(s),
+// and a declared Framework. Every session/gate/git/board action (Epics 2-4)
+// resolves to a registered host + project via these records, or is refused.
+// NOTE: the Per-Host Agent + live connectivity are Epic 2 (FR-4) — in v1 a
+// host's `reachability`/`agentId`/`lastSeenAt` are recorded with defaults and
+// surfaced; nothing dials the host yet.
+
+/** A host's last-known reachability. `unknown` until an Agent connects (Epic 2). */
+export const hostReachabilitySchema = z.enum(['unknown', 'reachable', 'unreachable']);
+export type HostReachability = z.infer<typeof hostReachabilitySchema>;
+
+/** POST /api/v1/hosts — register a Dev VM. */
+export const hostCreateRequestSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  address: z.string().trim().min(1).max(255),
+});
+export type HostCreateRequest = z.infer<typeof hostCreateRequestSchema>;
+
+/** GET /api/v1/hosts — a registered host. `agentId`/`lastSeenAt` land in Epic 2. */
+export const hostSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  address: z.string(),
+  reachability: hostReachabilitySchema,
+  agentId: z.string().nullable(),
+  lastSeenAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type HostSummary = z.infer<typeof hostSummarySchema>;
+
+/** The framework a project is driven by. Forward-looking vocabulary; only `bmad` in v1. */
+export const projectFrameworkSchema = z.enum(['bmad']);
+export type ProjectFramework = z.infer<typeof projectFrameworkSchema>;
+
+/** POST /api/v1/projects — bind a project to a repo, host(s), and a Framework. */
+export const projectCreateRequestSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  repoUrl: z.string().trim().min(1).max(500),
+  framework: projectFrameworkSchema,
+  hostIds: z
+    .array(z.string())
+    .min(1)
+    .refine((h) => new Set(h).size === h.length, { message: 'hostIds must be unique' }),
+});
+export type ProjectCreateRequest = z.infer<typeof projectCreateRequestSchema>;
+
+/** GET /api/v1/projects — a registered project with its bound host ids. */
+export const projectSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  repoUrl: z.string(),
+  framework: projectFrameworkSchema,
+  hostIds: z.array(z.string()),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type ProjectSummary = z.infer<typeof projectSummarySchema>;
+
 /**
  * Registry of named API schemas. Each entry becomes a
  * `components.schemas.<Name>` in the generated OpenAPI document. Order here is
@@ -151,6 +218,10 @@ export const apiSchemas = {
   TokenIssued: tokenIssuedSchema,
   TokenSummary: tokenSummarySchema,
   IdentityResponse: identityResponseSchema,
+  HostCreateRequest: hostCreateRequestSchema,
+  HostSummary: hostSummarySchema,
+  ProjectCreateRequest: projectCreateRequestSchema,
+  ProjectSummary: projectSummarySchema,
 } as const;
 
 export type ApiSchemaName = keyof typeof apiSchemas;

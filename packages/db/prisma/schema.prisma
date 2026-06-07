@@ -29,6 +29,8 @@ model Operator {
   sessions            OperatorSession[]
   authChallenges      AuthChallenge[]
   apiTokens           ApiToken[]
+  hosts               Host[]
+  projects            Project[]
 
   @@map("operators")
 }
@@ -134,6 +136,70 @@ model ApiToken {
 
   @@index([operatorId], map: "idx_api_tokens_operator_id")
   @@map("api_tokens")
+}
+
+/// A registered Dev VM (FR-3; Story 1.6). The operator registers a host by name +
+/// address; the registry records its reachability + Per-Host Agent association.
+/// NOTE: the Agent + live connectivity are Epic 2 (FR-4) — in v1 `reachability`
+/// defaults to "unknown", `agentId`/`lastSeenAt` stay null until an Agent connects.
+/// MUTABLE + deletable (the operator can deregister a host). Distinct from the
+/// future coding Session host references which point at this row by id.
+model Host {
+  id           String    @id
+  operatorId   String    @map("operator_id")
+  name         String
+  address      String
+  reachability String    @default("unknown")
+  agentId      String?   @map("agent_id")
+  lastSeenAt   DateTime? @map("last_seen_at")
+  createdAt    DateTime  @default(now()) @map("created_at")
+  updatedAt    DateTime  @updatedAt @map("updated_at")
+
+  operator     Operator      @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  projectHosts ProjectHost[]
+
+  @@unique([operatorId, name])
+  @@index([operatorId], map: "idx_hosts_operator_id")
+  @@map("hosts")
+}
+
+/// A project bound to exactly one repo, a declared Framework (BMad in v1), and
+/// one or more registered hosts via the ProjectHost join (FR-3; Story 1.6). Every
+/// session/gate/git/board action (Epics 2-4) resolves to a registered host +
+/// project, or is refused. MUTABLE + deletable.
+model Project {
+  id         String   @id
+  operatorId String   @map("operator_id")
+  name       String
+  repoUrl    String   @map("repo_url")
+  framework  String
+  createdAt  DateTime @default(now()) @map("created_at")
+  updatedAt  DateTime @updatedAt @map("updated_at")
+
+  operator     Operator      @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  projectHosts ProjectHost[]
+
+  @@unique([operatorId, name])
+  @@index([operatorId], map: "idx_projects_operator_id")
+  @@map("projects")
+}
+
+/// The many-to-many binding between a project and its host(s) (FR-3; Story 1.6).
+/// Deleting a project cascades its bindings; a host bound to a project is
+/// RESTRICTED from deletion (the operator must unbind first) so a project never
+/// dangles a missing host.
+model ProjectHost {
+  id        String   @id
+  projectId String   @map("project_id")
+  hostId    String   @map("host_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  host    Host    @relation(fields: [hostId], references: [id], onDelete: Restrict)
+
+  @@unique([projectId, hostId])
+  @@index([hostId], map: "idx_project_hosts_host_id")
+  @@map("project_hosts")
 }
 
 /// Append-only audit trail (NFR-4). Insert-only: no update/delete path at the DB layer.

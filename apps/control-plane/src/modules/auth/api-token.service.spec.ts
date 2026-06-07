@@ -2,7 +2,7 @@ import 'reflect-metadata';
 import { describe, expect, it, vi } from 'vitest';
 import type { PrismaService } from '../../db/prisma.service.js';
 import { ApiTokenService } from './api-token.service.js';
-import type { AuditService } from './audit.service.js';
+import type { AuditService } from '../../common/audit.service.js';
 import { hashToken } from './auth-crypto.js';
 
 interface Row {

@@ -38,6 +38,28 @@ A token carries an explicit scope set; an out-of-scope request is rejected `403`
 `GET /api/v1/identity` (scope `identity:read`) reflects the caller back and is the
 reference resource for exercising the model.
 
+## Host & multi-project registry
+
+The operator registers Dev VMs (hosts) and binds projects to a repo, host(s),
+and a Framework (BMad in v1, FR-3). These records are the single resolution
+source: every session/gate/git/board action (later epics) must resolve to a
+registered host **and** project, or it is refused with a problem-details body —
+never silently queued.
+
+- `POST /api/v1/hosts` · `GET /api/v1/hosts` · `GET|DELETE /api/v1/hosts/{hostId}`
+  — register, list, resolve, deregister a host (`host_…`). Reads need
+  `hosts:read`, mutations `hosts:write`. A host bound to a project cannot be
+  deregistered until unbound (`409`). Per-Host Agent connectivity + live health
+  land in a later release; a freshly registered host reads `reachability: unknown`.
+- `POST /api/v1/projects` · `GET /api/v1/projects` · `GET|DELETE /api/v1/projects/{projectId}`
+  — bind, list, resolve, delete a project (`prj_…`). Reads need `projects:read`,
+  mutations `projects:write`. Binding to an unknown host is refused `400` and
+  writes nothing.
+
+An operator session holds full authority over the registry; scoped tokens need
+the explicit scope. Multiple projects are tracked concurrently and each is
+individually addressable.
+
 ## Errors
 
 Every error — REST and WebSocket — uses the RFC 9457 problem-details envelope,
