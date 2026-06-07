@@ -1,0 +1,87 @@
+# Deckhand self-hosted stack (Story 1.2, FR-1). The SHIPPED stack is exactly
+# two long-running services — the Control Plane + PostgreSQL — plus a one-shot
+# migration job. No Redis, no bundled gateway, no bundled vault (AR-14, NFR-7).
+#
+# No code, credentials, or control traffic transit any third-party
+# Deckhand-operated service (AR-11, NFR-2/3): every image is upstream
+# (pgvector/Postgres) or built locally, and host ports publish to 127.0.0.1
+# only — external access is a transport concern (see docs/cloudflare-tunnel.md),
+# never an inbound port on the box.
+#
+# Copy .env.example to .env first (docker compose reads it automatically).
+
+services:
+  db:
+    image: pgvector/pgvector:pg16 # Postgres 16 WITH pgvector (the init migration runs CREATE EXTENSION vector)
+    environment:
+      # `:?` makes compose abort, naming the variable, if it is unset or empty.
+      POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER is required}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:?POSTGRES_DB is required}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${DB_PORT:-5432}:5432" # localhost-only on the host (AR-11)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  # One-shot, as the OWNER role: applies migrations, then reconciles the
+  # least-privilege runtime role's password (idempotent; the single authority
+  # for it, so rotation takes effect and the role is never left password-less).
+  # The Control Plane waits for this to complete successfully before starting.
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/control-plane/Dockerfile
+      target: runtime
+    command:
+      - sh
+      - -c
+      - "pnpm --filter @deckhand/db exec prisma migrate deploy && node packages/db/scripts/reconcile-app-role.js"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}?schema=public
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:?APP_DB_PASSWORD is required}
+    depends_on:
+      db:
+        condition: service_healthy
+    restart: "no"
+
+  control-plane:
+    build:
+      context: .
+      dockerfile: apps/control-plane/Dockerfile
+      target: runtime
+    environment:
+      # Connects as the LEAST-PRIVILEGE runtime role (cannot mutate the
+      # append-only logs or administer their triggers).
+      DATABASE_URL: postgresql://deckhand_app:${APP_DB_PASSWORD:?APP_DB_PASSWORD is required}@db:5432/${POSTGRES_DB:?POSTGRES_DB is required}?schema=public
+      PORT: ${PORT:-3000}
+      # Inside the container the app binds all interfaces; host exposure is
+      # controlled by the 127.0.0.1 port publish below (AR-11 — no inbound port).
+      HOST: 0.0.0.0
+      NODE_ENV: production
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${PORT:-3000}:${PORT:-3000}"
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+
+volumes:
+  pgdata:

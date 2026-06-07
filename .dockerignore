@@ -1,0 +1,19 @@
+# Keep the build context lean — everything needed is reinstalled/rebuilt in the
+# image. node_modules and build outputs are regenerated; planning/tooling dirs
+# and secrets never belong in an image.
+**/node_modules
+**/dist
+**/.turbo
+**/*.tsbuildinfo
+**/generated
+.git
+.github
+_bmad
+_bmad-output
+.claude
+.playwright-mcp
+e2e/test-results
+e2e/playwright-report
+.env
+.env.*
+!.env.example
