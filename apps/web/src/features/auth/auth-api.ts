@@ -5,67 +5,76 @@ import {
   startRegistration,
 } from '@simplewebauthn/browser';
 import type { AuthSession, TotpEnrollment } from '@deckhand/contracts';
+import { api } from '@/lib/api/client';
 
-// The Secure API client (generated from OpenAPI) + TanStack Query land in Story
-// 1.5. Auth is the bootstrap that must exist first, so it uses plain fetch over
-// the same-origin proxy (see vite.config.ts). 1.5 migrates these calls to the
-// generated client; the surface here is the seam.
+// Auth over the generated Secure API client (AC4): types come from the OpenAPI
+// contract, transport is openapi-fetch. The WebAuthn ceremony blobs are owned by
+// the WebAuthn spec / `@simplewebauthn/browser` and stay opaque on the wire.
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, {
-    credentials: 'include',
-    headers: { 'content-type': 'application/json' },
-    ...init,
-  });
-  if (!res.ok) {
-    let message = res.statusText;
-    try {
-      const body = (await res.json()) as { detail?: string; title?: string };
-      message = body.detail ?? body.title ?? message;
-    } catch {
-      // non-JSON error body — keep the status text
-    }
-    throw new Error(message);
-  }
-  return (await res.json()) as T;
+interface ProblemLike {
+  detail?: string;
+  title?: string;
 }
 
-function post<T = void>(path: string, body?: unknown): Promise<T> {
-  return request<T>(path, {
-    method: 'POST',
-    body: body === undefined ? undefined : JSON.stringify(body),
-  });
+/** Unwrap an openapi-fetch result → data, or throw the RFC 9457 detail/title. */
+async function unwrap<T>(
+  call: Promise<{ data?: T; error?: unknown; response: Response }>,
+): Promise<T> {
+  const { data, error, response } = await call;
+  if (!response.ok || error !== undefined) {
+    const problem = error as ProblemLike | undefined;
+    throw new Error(problem?.detail ?? problem?.title ?? response.statusText);
+  }
+  return data as T;
 }
 
 /** Current auth + first-run state. */
-export const getSession = (): Promise<AuthSession> => request<AuthSession>('/auth/session');
+export const getSession = (): Promise<AuthSession> =>
+  unwrap<AuthSession>(api.GET('/auth/session'));
 
 /** First-run passkey registration (creates the single operator). */
 export async function setupPasskey(email: string): Promise<void> {
-  const options = await post<PublicKeyCredentialCreationOptionsJSON>('/auth/setup/passkey/begin', {
-    email,
+  const options = await unwrap<Record<string, unknown>>(
+    api.POST('/auth/setup/passkey/begin', { body: { email } }),
+  );
+  const response = await startRegistration({
+    optionsJSON: options as unknown as PublicKeyCredentialCreationOptionsJSON,
   });
-  const response = await startRegistration({ optionsJSON: options });
-  await post('/auth/setup/passkey/finish', { email, response });
+  await unwrap(
+    api.POST('/auth/setup/passkey/finish', {
+      body: { email, response } as Record<string, unknown>,
+    }),
+  );
 }
 
 /** Begin TOTP enrollment — returns the otpauth URI + secret to display once. */
 export const setupTotpBegin = (): Promise<TotpEnrollment> =>
-  post<TotpEnrollment>('/auth/setup/totp/begin');
+  unwrap<TotpEnrollment>(api.POST('/auth/setup/totp/begin'));
 
-/** Confirm TOTP enrollment with a live code; issues the session on success. */
-export const setupTotpFinish = (code: string): Promise<void> =>
-  post('/auth/setup/totp/finish', { code });
+/** Confirm TOTP enrollment with a live code; completes setup on success. */
+export async function setupTotpFinish(code: string): Promise<void> {
+  await unwrap(api.POST('/auth/setup/totp/finish', { body: { code } }));
+}
 
 /** Passkey login → server-side session cookie. */
 export async function loginPasskey(): Promise<void> {
-  const options = await post<PublicKeyCredentialRequestOptionsJSON>('/auth/login/passkey/begin');
-  const response = await startAuthentication({ optionsJSON: options });
-  await post('/auth/login/passkey/finish', { response });
+  const options = await unwrap<Record<string, unknown>>(
+    api.POST('/auth/login/passkey/begin'),
+  );
+  const response = await startAuthentication({
+    optionsJSON: options as unknown as PublicKeyCredentialRequestOptionsJSON,
+  });
+  await unwrap(
+    api.POST('/auth/login/passkey/finish', { body: { response } as Record<string, unknown> }),
+  );
 }
 
 /** TOTP fallback login → server-side session cookie. */
-export const loginTotp = (code: string): Promise<void> => post('/auth/login/totp', { code });
+export async function loginTotp(code: string): Promise<void> {
+  await unwrap(api.POST('/auth/login/totp', { body: { code } }));
+}
 
 /** Revoke the current session (sign-out). */
-export const logout = (): Promise<void> => post('/auth/logout');
+export async function logout(): Promise<void> {
+  await unwrap(api.POST('/auth/logout'));
+}

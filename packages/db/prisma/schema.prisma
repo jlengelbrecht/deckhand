@@ -28,6 +28,7 @@ model Operator {
   totpCredential      TotpCredential?
   sessions            OperatorSession[]
   authChallenges      AuthChallenge[]
+  apiTokens           ApiToken[]
 
   @@map("operators")
 }
@@ -111,6 +112,28 @@ model AuthChallenge {
 
   @@index([expiresAt], map: "idx_auth_challenges_expires_at")
   @@map("auth_challenges")
+}
+
+/// An opaque, scoped, revocable API token for non-browser clients (FR-9/FR-10,
+/// AR-6; Story 1.5). The client holds the plaintext `dk_…` secret; only its
+/// SHA-256 hash is stored here. `scopes` is the explicit authorization set.
+/// Validity is checked on every request: once `revokedAt` is set the token is
+/// denied immediately, no revocation delay (AC3), and other tokens are
+/// unaffected. MUTABLE (lastUsedAt/revokedAt updated), not append-only.
+model ApiToken {
+  id         String    @id
+  operatorId String    @map("operator_id")
+  name       String
+  tokenHash  String    @unique @map("token_hash")
+  scopes     String[]
+  createdAt  DateTime  @default(now()) @map("created_at")
+  lastUsedAt DateTime? @map("last_used_at")
+  revokedAt  DateTime? @map("revoked_at")
+
+  operator Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+
+  @@index([operatorId], map: "idx_api_tokens_operator_id")
+  @@map("api_tokens")
 }
 
 /// Append-only audit trail (NFR-4). Insert-only: no update/delete path at the DB layer.

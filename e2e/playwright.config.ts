@@ -40,6 +40,14 @@ export default defineConfig({
       dependencies: ['auth'],
       use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
     },
+    {
+      // Secure API journey (Story 1.5): reuses the authenticated operator session
+      // for token management, and bare bearer clients for the scoped-token paths.
+      name: 'api',
+      testMatch: /api\.spec\.ts/,
+      dependencies: ['auth'],
+      use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
+    },
   ],
   webServer: [
     {

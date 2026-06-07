@@ -25,6 +25,8 @@ export default defineConfig({
     proxy: {
       '/auth': { target: API_TARGET, changeOrigin: true },
       '/health': { target: API_TARGET, changeOrigin: true },
+      // The versioned Secure API surface (Story 1.5): /api/v1/* + /api/v1/ws.
+      '/api': { target: API_TARGET, changeOrigin: true, ws: true },
     },
   },
   test: {

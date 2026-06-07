@@ -5,7 +5,15 @@ describe('prefixed-ULID id helpers', () => {
   const domains = Object.keys(ID_PREFIXES) as Array<keyof typeof ID_PREFIXES>;
 
   it('exposes a factory for every required domain', () => {
-    expect(domains.sort()).toEqual(['card', 'decision', 'host', 'operator', 'project', 'session']);
+    expect(domains.sort()).toEqual([
+      'card',
+      'decision',
+      'host',
+      'operator',
+      'project',
+      'session',
+      'token',
+    ]);
   });
 
   for (const domain of domains) {
@@ -46,5 +54,13 @@ describe('prefixed-ULID id helpers', () => {
     expect(operator.startsWith('op_')).toBe(true);
     expect(id.operator.is(operator)).toBe(true);
     expect(id.session.is(operator)).toBe(false);
+  });
+
+  it('mints scoped-token ids with the tok_ prefix (FR-9/FR-10 Secure API)', () => {
+    const token = id.token.generate();
+    expect(token.startsWith('tok_')).toBe(true);
+    expect(id.token.is(token)).toBe(true);
+    expect(id.operator.is(token)).toBe(false);
+    expect(id.token.is(id.session.generate())).toBe(false);
   });
 });

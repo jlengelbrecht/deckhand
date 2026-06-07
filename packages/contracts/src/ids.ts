@@ -1,7 +1,7 @@
 // Prefixed-ULID id helpers (AR-1 / AR-15). Every public entity id is a
 // Crockford-base32 ULID with a domain prefix: `ses_`, `prj_`, `host_`, `card_`,
-// `dec_`, `op_`. Ids are branded strings so a HostId can never be passed where a
-// SessionId is expected.
+// `dec_`, `op_`, `tok_`. Ids are branded strings so a HostId can never be passed
+// where a SessionId is expected.
 import { ulid } from 'ulidx';
 
 export const ID_PREFIXES = {
@@ -11,6 +11,7 @@ export const ID_PREFIXES = {
   card: 'card',
   decision: 'dec',
   operator: 'op',
+  token: 'tok',
 } as const;
 
 export type IdDomain = keyof typeof ID_PREFIXES;
@@ -25,6 +26,7 @@ export type HostId = PrefixedId<'host'>;
 export type CardId = PrefixedId<'card'>;
 export type DecisionId = PrefixedId<'dec'>;
 export type OperatorId = PrefixedId<'op'>;
+export type TokenId = PrefixedId<'tok'>;
 
 // Crockford base32, 26 chars, excludes I L O U.
 const ULID_BODY = '[0-9A-HJKMNP-TV-Z]{26}';
@@ -60,4 +62,5 @@ export const id = {
   card: makeFactory('card'),
   decision: makeFactory('dec'),
   operator: makeFactory('op'),
+  token: makeFactory('tok'),
 } as const;

@@ -1,30 +1,21 @@
-import {
-  BadRequestException,
-  Body,
-  Controller,
-  Get,
-  HttpCode,
-  Inject,
-  Post,
-  Req,
-  Res,
-} from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Inject, Post, Req, Res } from '@nestjs/common';
 import type {
   AuthenticationResponseJSON,
   RegistrationResponseJSON,
 } from '@simplewebauthn/server';
-import type { ZodType } from 'zod';
 import {
   type AuthSession,
+  type SetupBeginRequest,
   setupBeginRequestSchema,
   type TotpEnrollment,
+  type TotpVerifyRequest,
   totpVerifyRequestSchema,
 } from '@deckhand/contracts';
 import { ENV } from '../../config/config.module.js';
 import type { Env } from '../../config/env.js';
 import { CEREMONY_COOKIE, SESSION_COOKIE } from '../../common/cookies.js';
-import { problem } from '../../common/problem.js';
 import { Public } from '../../common/public.decorator.js';
+import { ZodValidationPipe } from '../../common/zod-validation.pipe.js';
 import { AuthService } from './auth.service.js';
 
 const CEREMONY_MAX_AGE_MS = 5 * 60 * 1000;
@@ -63,11 +54,10 @@ export class AuthController {
   @Post('setup/passkey/begin')
   @HttpCode(200)
   async setupPasskeyBegin(
-    @Body() body: unknown,
+    @Body(new ZodValidationPipe(setupBeginRequestSchema)) body: SetupBeginRequest,
     @Res({ passthrough: true }) res: CookieResponse,
   ): Promise<Record<string, unknown>> {
-    const { email } = this.parse(setupBeginRequestSchema, body);
-    const { options, challengeId } = await this.auth.beginSetupPasskey(email);
+    const { options, challengeId } = await this.auth.beginSetupPasskey(body.email);
     this.setCeremony(res, challengeId);
     return options;
   }
@@ -76,18 +66,20 @@ export class AuthController {
   @Post('setup/passkey/finish')
   @HttpCode(200)
   async setupPasskeyFinish(
-    @Body() body: { email?: unknown; response?: unknown },
+    // The contract schema validates `email`; the opaque WebAuthn `response` blob
+    // is owned by SimpleWebAuthn and extracted raw.
+    @Body(new ZodValidationPipe(setupBeginRequestSchema)) creds: SetupBeginRequest,
+    @Body('response') response: unknown,
     @Req() req: CookieRequest,
     @Res({ passthrough: true }) res: CookieResponse,
   ): Promise<AuthSession> {
-    const { email } = this.parse(setupBeginRequestSchema, { email: body.email });
     const challengeId = req.cookies?.[CEREMONY_COOKIE];
     // The passkey is the strong factor → issue the session now. TOTP enrollment
     // still required (setupRequired stays true), and the TOTP-setup endpoints
     // below now require this session.
     const secret = await this.auth.finishSetupPasskey(
-      email,
-      body.response as RegistrationResponseJSON,
+      creds.email,
+      response as RegistrationResponseJSON,
       challengeId,
     );
     this.clearCeremony(res);
@@ -105,9 +97,10 @@ export class AuthController {
 
   @Post('setup/totp/finish')
   @HttpCode(200)
-  async setupTotpFinish(@Body() body: unknown): Promise<{ ok: true }> {
-    const { code } = this.parse(totpVerifyRequestSchema, body);
-    await this.auth.finishSetupTotp(code);
+  async setupTotpFinish(
+    @Body(new ZodValidationPipe(totpVerifyRequestSchema)) body: TotpVerifyRequest,
+  ): Promise<{ ok: true }> {
+    await this.auth.finishSetupTotp(body.code);
     return { ok: true };
   }
 
@@ -126,13 +119,14 @@ export class AuthController {
   @Post('login/passkey/finish')
   @HttpCode(200)
   async loginPasskeyFinish(
-    @Body() body: { response?: unknown },
+    // Opaque WebAuthn blob — validated structurally by SimpleWebAuthn, not Zod.
+    @Body('response') response: unknown,
     @Req() req: CookieRequest,
     @Res({ passthrough: true }) res: CookieResponse,
   ): Promise<{ ok: true }> {
     const challengeId = req.cookies?.[CEREMONY_COOKIE];
     const secret = await this.auth.finishLoginPasskey(
-      body.response as AuthenticationResponseJSON,
+      response as AuthenticationResponseJSON,
       challengeId,
     );
     this.clearCeremony(res);
@@ -144,11 +138,10 @@ export class AuthController {
   @Post('login/totp')
   @HttpCode(200)
   async loginTotp(
-    @Body() body: unknown,
+    @Body(new ZodValidationPipe(totpVerifyRequestSchema)) body: TotpVerifyRequest,
     @Res({ passthrough: true }) res: CookieResponse,
   ): Promise<{ ok: true }> {
-    const { code } = this.parse(totpVerifyRequestSchema, body);
-    const secret = await this.auth.loginTotp(code);
+    const secret = await this.auth.loginTotp(body.code);
     this.setSession(res, secret);
     return { ok: true };
   }
@@ -168,16 +161,6 @@ export class AuthController {
   }
 
   // --- helpers ------------------------------------------------------------
-
-  private parse<T>(schema: ZodType<T>, body: unknown): T {
-    const result = schema.safeParse(body);
-    if (!result.success) {
-      throw new BadRequestException(
-        problem(400, 'Invalid request', result.error.issues.map((i) => i.message).join('; ')),
-      );
-    }
-    return result.data;
-  }
 
   private cookieOptions(maxAgeMs: number): Record<string, unknown> {
     return {

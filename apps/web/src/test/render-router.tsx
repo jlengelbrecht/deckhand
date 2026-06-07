@@ -1,3 +1,4 @@
+import { QueryClientProvider } from '@tanstack/react-query';
 import { render } from '@testing-library/react';
 import {
   createMemoryHistory,
@@ -7,6 +8,7 @@ import {
   RouterProvider,
 } from '@tanstack/react-router';
 import type { ReactNode } from 'react';
+import { createQueryClient } from '@/lib/query';
 
 const NAV_PATHS = ['/portfolio', '/sessions', '/decisions', '/settings'] as const;
 
@@ -27,5 +29,9 @@ export async function renderWithRouter(
     history: createMemoryHistory({ initialEntries: [initialPath] }),
   });
   await router.load();
-  return render(<RouterProvider router={router} />);
+  return render(
+    <QueryClientProvider client={createQueryClient()}>
+      <RouterProvider router={router} />
+    </QueryClientProvider>,
+  );
 }

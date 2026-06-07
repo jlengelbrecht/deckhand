@@ -1,8 +1,10 @@
+import { QueryClientProvider } from '@tanstack/react-query';
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '@/components/theme/theme-provider';
+import { createQueryClient } from '@/lib/query';
 import { createAppRouter } from '@/router';
 
 // The shell is gated behind a valid operator session (Story 1.4). Mock the auth
@@ -18,9 +20,11 @@ async function renderApp(initialPath = '/portfolio'): Promise<void> {
   const router = createAppRouter(createMemoryHistory({ initialEntries: [initialPath] }));
   await router.load();
   render(
-    <ThemeProvider>
-      <RouterProvider router={router} />
-    </ThemeProvider>,
+    <QueryClientProvider client={createQueryClient()}>
+      <ThemeProvider>
+        <RouterProvider router={router} />
+      </ThemeProvider>
+    </QueryClientProvider>,
   );
 }
 

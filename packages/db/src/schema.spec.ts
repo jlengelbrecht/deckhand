@@ -85,4 +85,23 @@ describe('Prisma schema contract', () => {
     expect(schema).toMatch(/@@map\("auth_challenges"\)/);
     expect(schema).toMatch(/enum AuthChallengeKind\s*{/);
   });
+
+  // --- Story 1.5 scoped-token model (FR-9/FR-10, AR-6) --------------------
+  it('declares the scoped API-token table (opaque hash + explicit scopes + revocation)', () => {
+    expect(schema).toMatch(/model ApiToken\s*{/);
+    expect(schema).toMatch(/@@map\("api_tokens"\)/);
+    expect(schema).toMatch(/tokenHash\s+String\s+@unique\s+@map\("token_hash"\)/);
+    expect(schema).toMatch(/scopes\s+String\[\]/);
+    expect(schema).toMatch(/revokedAt\s+DateTime\?\s*@map\("revoked_at"\)/);
+    expect(schema).toMatch(/lastUsedAt\s+DateTime\?\s*@map\("last_used_at"\)/);
+    expect(schema).toMatch(/operatorId\s+String\s+@map\("operator_id"\)/);
+  });
+
+  it('keeps the API token distinct from the auth session and coding Session', () => {
+    // api_tokens (bearer, FR-10) ≠ operator_sessions (browser cookie, 1.4) ≠
+    // the future coding Session (ses_). Three separate concepts.
+    const tokenBlock = schema.match(/model ApiToken\s*{[\s\S]*?@@map\("api_tokens"\)\s*}/)?.[0] ?? '';
+    expect(tokenBlock).toMatch(/scopes/);
+    expect(tokenBlock).not.toMatch(/@@map\("operator_sessions"\)/);
+  });
 });

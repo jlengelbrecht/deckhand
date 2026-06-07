@@ -1,7 +1,10 @@
+import { QueryClientProvider } from '@tanstack/react-query';
 import { render, renderHook, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import type { ReactNode } from 'react';
 import { axe } from 'vitest-axe';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { createQueryClient } from '@/lib/query';
 
 vi.mock('./auth-api', () => ({
   setupPasskey: vi.fn(() => Promise.resolve()),
@@ -79,7 +82,11 @@ describe('LoginFlow (AC3)', () => {
 
 describe('useSession', () => {
   it('loads the current session state', async () => {
-    const { result } = renderHook(() => useSession());
+    const client = createQueryClient();
+    const wrapper = ({ children }: { children: ReactNode }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useSession(), { wrapper });
     await waitFor(() => expect(result.current.loading).toBe(false));
     expect(result.current.session?.authenticated).toBe(true);
     expect(result.current.session?.operator?.email).toBe('a@b.com');

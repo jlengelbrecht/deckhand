@@ -25,6 +25,40 @@ describe('Zod -> OpenAPI pipeline', () => {
     expect(at(doc, 'components', 'schemas', 'TotpVerifyRequest')).toBeDefined();
   });
 
+  it('registers the scoped-token + identity DTOs (Story 1.5)', () => {
+    const doc = buildOpenApiDocument();
+    expect(at(doc, 'components', 'schemas', 'TokenIssueRequest')).toBeDefined();
+    expect(at(doc, 'components', 'schemas', 'TokenIssued')).toBeDefined();
+    expect(at(doc, 'components', 'schemas', 'TokenSummary')).toBeDefined();
+    expect(at(doc, 'components', 'schemas', 'IdentityResponse')).toBeDefined();
+  });
+
+  it('exposes the versioned Secure API paths (Story 1.5)', () => {
+    const doc = buildOpenApiDocument();
+    expect(at(doc, 'paths', '/api/v1/tokens', 'post', 'operationId')).toBe('issueToken');
+    expect(at(doc, 'paths', '/api/v1/tokens', 'get', 'operationId')).toBe('listTokens');
+    expect(at(doc, 'paths', '/api/v1/tokens/{tokenId}', 'delete', 'operationId')).toBe(
+      'revokeToken',
+    );
+    expect(at(doc, 'paths', '/api/v1/identity', 'get', 'operationId')).toBe('getIdentity');
+    // The web client also drives the auth surface — it must be in the contract.
+    expect(at(doc, 'paths', '/auth/session', 'get', 'operationId')).toBe('getAuthSession');
+  });
+
+  it('declares both security schemes and applies them (Story 1.5)', () => {
+    const doc = buildOpenApiDocument();
+    expect(at(doc, 'components', 'securitySchemes', 'operatorSession', 'in')).toBe('cookie');
+    expect(at(doc, 'components', 'securitySchemes', 'scopedToken', 'scheme')).toBe('bearer');
+    // Token management is operator-only; identity accepts either credential.
+    expect(at(doc, 'paths', '/api/v1/tokens', 'post', 'security')).toEqual([{ operatorSession: [] }]);
+    expect(at(doc, 'paths', '/api/v1/identity', 'get', 'security')).toEqual([
+      { operatorSession: [] },
+      { scopedToken: [] },
+    ]);
+    // Health stays public (no security requirement).
+    expect(at(doc, 'paths', '/health', 'get', 'security')).toBeUndefined();
+  });
+
   it('serializes deterministically (byte-stable across runs)', () => {
     const a = serializeOpenApiDocument(buildOpenApiDocument());
     const b = serializeOpenApiDocument(buildOpenApiDocument());

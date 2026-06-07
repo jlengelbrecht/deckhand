@@ -1,5 +1,6 @@
 import { Controller, Get, ServiceUnavailableException } from '@nestjs/common';
 import { type Health, healthSchema, type ProblemDetails } from '@deckhand/contracts';
+import { Public } from './common/public.decorator.js';
 import { DatabaseHealthService } from './health/db.health.js';
 
 @Controller()
@@ -11,7 +12,9 @@ export class AppController {
   // Readiness probe (FR-1): 200 + Health when the database is reachable; 503 +
   // RFC 9457 problem-details otherwise. The 503 lets a `curl -f` compose
   // healthcheck mark the container unhealthy and gate `depends_on` correctly.
-  // No internals/connection strings are leaked (NFR-1).
+  // No internals/connection strings are leaked (NFR-1). Public — the probe must
+  // be reachable without a credential (the docker healthcheck has none).
+  @Public()
   @Get('health')
   async getHealth(): Promise<Health> {
     if (!(await this.dbHealth.isReady())) {

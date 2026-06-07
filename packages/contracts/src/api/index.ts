@@ -72,6 +72,68 @@ export type TotpEnrollment = z.infer<typeof totpEnrollmentSchema>;
 // types. We do NOT redefine them here — the auth endpoints carry them opaquely
 // and SimpleWebAuthn's `verify*` functions validate their structure server-side.
 
+// --- Secure API: scoped, revocable tokens (FR-9/FR-10, AR-6; Story 1.5) -----
+// Non-browser clients (agent, mobile, glasses) authenticate with an opaque
+// bearer token carrying an EXPLICIT scope set. The scope vocabulary is defined
+// here (SSOT) and grows per-FR. v1 enforces `identity:read`; `tokens:read`
+// exists so the out-of-scope rejection path (AC2) is exercisable.
+
+/** Identity of an authenticated caller. */
+export const principalKindSchema = z.enum(['operator-session', 'scoped-token']);
+export type PrincipalKind = z.infer<typeof principalKindSchema>;
+
+/** The scope vocabulary for scoped tokens. Operator sessions hold all scopes. */
+export const API_SCOPES = ['identity:read', 'tokens:read'] as const;
+export const apiScopeSchema = z.enum(API_SCOPES);
+export type ApiScope = z.infer<typeof apiScopeSchema>;
+
+/** POST /api/v1/tokens — the operator issues a scoped token. */
+export const tokenIssueRequestSchema = z.object({
+  name: z.string().trim().min(1).max(100),
+  scopes: z
+    .array(apiScopeSchema)
+    .min(1)
+    .refine((s) => new Set(s).size === s.length, { message: 'scopes must be unique' }),
+});
+export type TokenIssueRequest = z.infer<typeof tokenIssueRequestSchema>;
+
+/**
+ * Response to a token issue. The plaintext `token` is returned ONCE, only here;
+ * at rest only its SHA-256 hash is stored and it is never returned again.
+ */
+export const tokenIssuedSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  scopes: z.array(apiScopeSchema),
+  token: z.string(),
+  createdAt: z.iso.datetime(),
+});
+export type TokenIssued = z.infer<typeof tokenIssuedSchema>;
+
+/** GET /api/v1/tokens — token metadata; NEVER includes the secret/hash. */
+export const tokenSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  scopes: z.array(apiScopeSchema),
+  createdAt: z.iso.datetime(),
+  lastUsedAt: z.iso.datetime().nullable(),
+  revokedAt: z.iso.datetime().nullable(),
+});
+export type TokenSummary = z.infer<typeof tokenSummarySchema>;
+
+/**
+ * GET /api/v1/identity — the representative protected resource that proves the
+ * dual-guard + scope model. `scopes` is the explicit set for a token principal,
+ * or `['*']` for an operator-session principal (full operator authority).
+ */
+export const identityResponseSchema = z.object({
+  principalKind: principalKindSchema,
+  operatorId: z.string(),
+  scopes: z.array(z.string()),
+  tokenId: z.string().nullable(),
+});
+export type IdentityResponse = z.infer<typeof identityResponseSchema>;
+
 /**
  * Registry of named API schemas. Each entry becomes a
  * `components.schemas.<Name>` in the generated OpenAPI document. Order here is
@@ -84,6 +146,11 @@ export const apiSchemas = {
   SetupBeginRequest: setupBeginRequestSchema,
   TotpVerifyRequest: totpVerifyRequestSchema,
   TotpEnrollment: totpEnrollmentSchema,
+  ApiScope: apiScopeSchema,
+  TokenIssueRequest: tokenIssueRequestSchema,
+  TokenIssued: tokenIssuedSchema,
+  TokenSummary: tokenSummarySchema,
+  IdentityResponse: identityResponseSchema,
 } as const;
 
 export type ApiSchemaName = keyof typeof apiSchemas;

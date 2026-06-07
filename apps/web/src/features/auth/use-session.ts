@@ -1,39 +1,29 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { AuthSession } from '@deckhand/contracts';
 import { getSession } from './auth-api';
 
+/** Query key for the operator auth state — invalidate to re-fetch after auth events. */
+export const SESSION_QUERY_KEY = ['auth', 'session'] as const;
+
 /**
- * Fetch the current auth state; resilient (errors → null session). State is only
- * set from the async resolution (not synchronously in the effect body) to keep
- * the react-hooks `set-state-in-effect` rule satisfied. `refresh()` re-fetches.
+ * Read the current auth state via TanStack Query (AR-13). Resilient: a failed
+ * query (API down / 500) resolves to a null session rather than throwing.
+ * `refresh()` invalidates the cache to re-fetch after a login/logout.
  */
 export function useSession(): {
   session: AuthSession | null;
   loading: boolean;
   refresh: () => void;
 } {
-  const [session, setSession] = useState<AuthSession | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [reloadToken, setReloadToken] = useState(0);
-
-  const refresh = useCallback(() => setReloadToken((token) => token + 1), []);
-
-  useEffect(() => {
-    let active = true;
-    getSession()
-      .then((next) => {
-        if (active) setSession(next);
-      })
-      .catch(() => {
-        if (active) setSession(null);
-      })
-      .finally(() => {
-        if (active) setLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, [reloadToken]);
-
-  return { session, loading, refresh };
+  const queryClient = useQueryClient();
+  // staleTime 0: the auth state must be re-read on every mount (it changes across
+  // setup → login → logout). Query still dedupes concurrent in-flight reads.
+  const query = useQuery({ queryKey: SESSION_QUERY_KEY, queryFn: getSession, staleTime: 0 });
+  return {
+    session: query.data ?? null,
+    loading: query.isPending,
+    refresh: () => {
+      void queryClient.invalidateQueries({ queryKey: SESSION_QUERY_KEY });
+    },
+  };
 }
