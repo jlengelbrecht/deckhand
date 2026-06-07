@@ -1,0 +1,52 @@
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from 'vitest';
+
+// DB-free contract test over schema.prisma (AR-2). Validates the schema posture
+// without needing a live database. Live migrate/generate is exercised against a
+// Postgres 16 + pgvector container (Task 5) and in CI (Postgres service).
+const schema = readFileSync(
+  join(dirname(fileURLToPath(import.meta.url)), '..', 'prisma', 'schema.prisma'),
+  'utf8',
+);
+
+describe('Prisma schema contract', () => {
+  it('uses the Prisma 7 prisma-client generator with an explicit output', () => {
+    expect(schema).toMatch(/generator client\s*{[^}]*provider\s*=\s*"prisma-client"/s);
+    expect(schema).toMatch(/output\s*=\s*"\.\.\/src\/generated"/);
+  });
+
+  it('targets PostgreSQL', () => {
+    expect(schema).toMatch(/datasource db\s*{[^}]*provider\s*=\s*"postgresql"/s);
+  });
+
+  it('models the operator as a row (multi-user-ready)', () => {
+    expect(schema).toMatch(/model Operator\s*{/);
+    expect(schema).toMatch(/@@map\("operators"\)/);
+  });
+
+  it('declares append-only audit + decision tables', () => {
+    expect(schema).toMatch(/model AuditLogEntry\s*{/);
+    expect(schema).toMatch(/@@map\("audit_log_entries"\)/);
+    expect(schema).toMatch(/model DecisionLogEntry\s*{/);
+    expect(schema).toMatch(/@@map\("decision_log_entries"\)/);
+  });
+
+  it('maps camelCase fields to snake_case columns', () => {
+    expect(schema).toMatch(/createdAt\s+DateTime[^\n]*@map\("created_at"\)/);
+    expect(schema).toMatch(/sessionId\s+String\?\s*@map\("session_id"\)/);
+  });
+
+  it('uses string (prefixed-ULID) primary keys, never autoincrement', () => {
+    expect(schema).toMatch(/id\s+String\s+@id/);
+    expect(schema).not.toMatch(/@default\(autoincrement\(\)\)/);
+  });
+
+  it('keeps append-only tables free of an updatedAt (insert-only posture)', () => {
+    const auditBlock = schema.match(/model AuditLogEntry\s*{[^}]*}/s)?.[0] ?? '';
+    const decisionBlock = schema.match(/model DecisionLogEntry\s*{[^}]*}/s)?.[0] ?? '';
+    expect(auditBlock).not.toMatch(/@updatedAt/);
+    expect(decisionBlock).not.toMatch(/@updatedAt/);
+  });
+});

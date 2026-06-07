@@ -8,6 +8,9 @@ build/
 .turbo/
 *.tsbuildinfo
 
+# --- Generated Prisma client (build artifact; regenerated from schema) ---
+packages/db/src/generated/
+
 # --- Env / secrets ---
 .env
 .env.*

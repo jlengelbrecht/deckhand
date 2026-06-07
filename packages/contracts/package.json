@@ -1,0 +1,30 @@
+{
+  "name": "@deckhand/contracts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist", "openapi.json"],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "generate:openapi": "tsx scripts/generate-openapi.ts",
+    "contract-drift": "tsx scripts/check-drift.ts"
+  },
+  "dependencies": {
+    "ulidx": "^2",
+    "zod": "^4"
+  },
+  "devDependencies": {
+    "@deckhand/config": "workspace:*"
+  }
+}

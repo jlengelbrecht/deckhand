@@ -1,0 +1,3 @@
+{
+  "extends": "@deckhand/config/tsconfig/base.json"
+}
