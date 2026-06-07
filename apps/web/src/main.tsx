@@ -1,12 +1,21 @@
+import { RouterProvider } from '@tanstack/react-router';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App.js';
+// Self-hosted Geist (NFR-3 — no external font CDN). These bundle the variable
+// font files locally; the family names match --font-sans / --font-mono.
+import '@fontsource-variable/geist';
+import '@fontsource-variable/geist-mono';
+import './index.css';
+import { ThemeProvider } from '@/components/theme/theme-provider';
+import { router } from '@/router';
 
 const root = document.getElementById('root');
 if (root) {
   createRoot(root).render(
     <StrictMode>
-      <App />
+      <ThemeProvider>
+        <RouterProvider router={router} />
+      </ThemeProvider>
     </StrictMode>,
   );
 }
