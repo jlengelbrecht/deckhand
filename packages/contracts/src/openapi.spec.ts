@@ -18,6 +18,13 @@ describe('Zod -> OpenAPI pipeline', () => {
     expect(at(doc, 'paths', '/health', 'get', 'operationId')).toBe('getHealth');
   });
 
+  it('registers the auth wire DTOs (Story 1.4)', () => {
+    const doc = buildOpenApiDocument();
+    expect(at(doc, 'components', 'schemas', 'AuthSession')).toBeDefined();
+    expect(at(doc, 'components', 'schemas', 'SetupBeginRequest')).toBeDefined();
+    expect(at(doc, 'components', 'schemas', 'TotpVerifyRequest')).toBeDefined();
+  });
+
   it('serializes deterministically (byte-stable across runs)', () => {
     const a = serializeOpenApiDocument(buildOpenApiDocument());
     const b = serializeOpenApiDocument(buildOpenApiDocument());

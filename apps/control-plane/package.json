@@ -16,11 +16,15 @@
     "@nestjs/common": "^11",
     "@nestjs/core": "^11",
     "@nestjs/platform-express": "^11",
+    "@simplewebauthn/server": "^13",
+    "cookie-parser": "^1.4",
+    "otpauth": "^9",
     "reflect-metadata": "^0.2",
     "rxjs": "^7",
     "zod": "^4"
   },
   "devDependencies": {
-    "@deckhand/config": "workspace:*"
+    "@deckhand/config": "workspace:*",
+    "@types/cookie-parser": "^1.4"
   }
 }

@@ -2,9 +2,17 @@ import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { axe } from 'vitest-axe';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '@/components/theme/theme-provider';
 import { createAppRouter } from '@/router';
+
+// The shell is gated behind a valid operator session (Story 1.4); mock it as
+// authenticated so the shell renders for the a11y audit.
+vi.mock('@/features/auth/auth-api', () => ({
+  getSession: () =>
+    Promise.resolve({ authenticated: true, setupRequired: false, operator: { id: 'op_1', email: 'op@example.com' } }),
+  logout: () => Promise.resolve(),
+}));
 
 async function renderApp(path = '/portfolio'): Promise<HTMLElement> {
   const router = createAppRouter(createMemoryHistory({ initialEntries: [path] }));

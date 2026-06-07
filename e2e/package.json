@@ -9,6 +9,7 @@
   },
   "devDependencies": {
     "@deckhand/config": "workspace:*",
-    "@playwright/test": "^1"
+    "@playwright/test": "^1",
+    "otpauth": "^9"
   }
 }

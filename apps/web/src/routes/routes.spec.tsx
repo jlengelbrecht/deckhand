@@ -1,9 +1,18 @@
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router';
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '@/components/theme/theme-provider';
 import { createAppRouter } from '@/router';
+
+// The shell is gated behind a valid operator session (Story 1.4). Mock the auth
+// state as authenticated + setup-complete so these surface tests exercise the
+// shell rather than the auth gate (the gate is covered in auth specs/e2e).
+vi.mock('@/features/auth/auth-api', () => ({
+  getSession: () =>
+    Promise.resolve({ authenticated: true, setupRequired: false, operator: { id: 'op_1', email: 'op@example.com' } }),
+  logout: () => Promise.resolve(),
+}));
 
 async function renderApp(initialPath = '/portfolio'): Promise<void> {
   const router = createAppRouter(createMemoryHistory({ initialEntries: [initialPath] }));

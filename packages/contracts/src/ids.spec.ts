@@ -5,7 +5,7 @@ describe('prefixed-ULID id helpers', () => {
   const domains = Object.keys(ID_PREFIXES) as Array<keyof typeof ID_PREFIXES>;
 
   it('exposes a factory for every required domain', () => {
-    expect(domains.sort()).toEqual(['card', 'decision', 'host', 'project', 'session']);
+    expect(domains.sort()).toEqual(['card', 'decision', 'host', 'operator', 'project', 'session']);
   });
 
   for (const domain of domains) {
@@ -39,5 +39,12 @@ describe('prefixed-ULID id helpers', () => {
     const session = id.session.generate();
     expect(id.host.is(session)).toBe(false);
     expect(id.project.is(session)).toBe(false);
+  });
+
+  it('mints operator ids with the op_ prefix (FR-2 single operator)', () => {
+    const operator = id.operator.generate();
+    expect(operator.startsWith('op_')).toBe(true);
+    expect(id.operator.is(operator)).toBe(true);
+    expect(id.session.is(operator)).toBe(false);
   });
 });

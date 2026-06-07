@@ -49,4 +49,40 @@ describe('Prisma schema contract', () => {
     expect(auditBlock).not.toMatch(/@updatedAt/);
     expect(decisionBlock).not.toMatch(/@updatedAt/);
   });
+
+  // --- Story 1.4 auth models (AR-5) ---------------------------------------
+  it('declares the WebAuthn credential table keyed to an operator', () => {
+    expect(schema).toMatch(/model WebAuthnCredential\s*{/);
+    expect(schema).toMatch(/@@map\("webauthn_credentials"\)/);
+    expect(schema).toMatch(/credentialId\s+String\s+@unique\s+@map\("credential_id"\)/);
+    expect(schema).toMatch(/operatorId\s+String\s+@map\("operator_id"\)/);
+  });
+
+  it('declares an encrypted-at-rest TOTP credential, one per operator', () => {
+    expect(schema).toMatch(/model TotpCredential\s*{/);
+    expect(schema).toMatch(/@@map\("totp_credentials"\)/);
+    expect(schema).toMatch(/secretEncrypted\s+String\s+@map\("secret_encrypted"\)/);
+    expect(schema).toMatch(/operatorId\s+String\s+@unique\s+@map\("operator_id"\)/);
+  });
+
+  it('declares the server-side session table (opaque token hashed at rest)', () => {
+    expect(schema).toMatch(/model OperatorSession\s*{/);
+    expect(schema).toMatch(/@@map\("operator_sessions"\)/);
+    expect(schema).toMatch(/tokenHash\s+String\s+@unique\s+@map\("token_hash"\)/);
+    expect(schema).toMatch(/expiresAt\s+DateTime\s+@map\("expires_at"\)/);
+    expect(schema).toMatch(/revokedAt\s+DateTime\?\s*@map\("revoked_at"\)/);
+  });
+
+  it('keeps the auth session distinct from the coding Session entity (ses_)', () => {
+    // The auth session is OperatorSession/operator_sessions — never the bare
+    // Session/sessions name reserved for the Epic-2 coding-session domain.
+    expect(schema).not.toMatch(/model Session\s*{/);
+    expect(schema).not.toMatch(/@@map\("sessions"\)/);
+  });
+
+  it('declares the short-lived WebAuthn challenge table', () => {
+    expect(schema).toMatch(/model AuthChallenge\s*{/);
+    expect(schema).toMatch(/@@map\("auth_challenges"\)/);
+    expect(schema).toMatch(/enum AuthChallengeKind\s*{/);
+  });
 });

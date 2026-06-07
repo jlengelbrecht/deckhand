@@ -24,7 +24,93 @@ model Operator {
   createdAt DateTime @default(now()) @map("created_at")
   updatedAt DateTime @updatedAt @map("updated_at")
 
+  webauthnCredentials WebAuthnCredential[]
+  totpCredential      TotpCredential?
+  sessions            OperatorSession[]
+  authChallenges      AuthChallenge[]
+
   @@map("operators")
+}
+
+/// A registered WebAuthn/passkey credential for an operator (AR-5). The public
+/// key + credential id are public material; the counter advances on each
+/// assertion to detect cloned authenticators.
+model WebAuthnCredential {
+  id           String   @id
+  operatorId   String   @map("operator_id")
+  credentialId String   @unique @map("credential_id")
+  publicKey    String   @map("public_key")
+  // WebAuthn signature counters are unsigned 32-bit (≤ 2^32−1), which exceeds a
+  // signed INTEGER — store as BigInt to avoid overflow.
+  counter      BigInt   @default(0)
+  transports   String[]
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  operator Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+
+  @@index([operatorId], map: "idx_webauthn_credentials_operator_id")
+  @@map("webauthn_credentials")
+}
+
+/// The operator's TOTP fallback secret (AR-5). One per operator in v1. The
+/// secret is stored ENCRYPTED at rest (AES-256-GCM, app-layer) — never plaintext.
+/// `lastUsedStep` is the replay guard: a code at or below it is rejected.
+model TotpCredential {
+  id              String    @id
+  operatorId      String    @unique @map("operator_id")
+  secretEncrypted String    @map("secret_encrypted")
+  lastUsedStep    Int?      @map("last_used_step")
+  // Null until the operator proves enrollment by entering a valid code (AC1).
+  // Setup is complete, and TOTP login is allowed, only once this is set.
+  confirmedAt     DateTime? @map("confirmed_at")
+  createdAt       DateTime  @default(now()) @map("created_at")
+
+  operator Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+
+  @@map("totp_credentials")
+}
+
+/// A server-side operator session (AR-5, AR-6). The cookie carries an opaque
+/// random value; only its SHA-256 hash is stored here. Validity is checked on
+/// every request: expired/revoked → denied immediately, no stale grace (AC4).
+/// NOTE: named OperatorSession/operator_sessions — distinct from the Epic-2
+/// coding Session domain entity (`ses_` prefix). Do not collide.
+model OperatorSession {
+  id         String    @id
+  operatorId String    @map("operator_id")
+  tokenHash  String    @unique @map("token_hash")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  expiresAt  DateTime  @map("expires_at")
+  revokedAt  DateTime? @map("revoked_at")
+  lastUsedAt DateTime? @map("last_used_at")
+
+  operator Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+
+  @@index([operatorId], map: "idx_operator_sessions_operator_id")
+  @@map("operator_sessions")
+}
+
+enum AuthChallengeKind {
+  registration
+  authentication
+}
+
+/// A short-lived WebAuthn ceremony challenge (AR-5). Persisted at `begin`,
+/// required + consumed at `finish`, referenced by an HttpOnly ceremony cookie —
+/// ties begin↔finish and blocks replay. `operatorId` is null for first-run
+/// registration (no operator row yet) and for usernameless authentication.
+model AuthChallenge {
+  id         String            @id
+  kind       AuthChallengeKind
+  challenge  String
+  operatorId String?           @map("operator_id")
+  expiresAt  DateTime          @map("expires_at")
+  createdAt  DateTime          @default(now()) @map("created_at")
+
+  operator Operator? @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+
+  @@index([expiresAt], map: "idx_auth_challenges_expires_at")
+  @@map("auth_challenges")
 }
 
 /// Append-only audit trail (NFR-4). Insert-only: no update/delete path at the DB layer.

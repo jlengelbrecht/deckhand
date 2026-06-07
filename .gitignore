@@ -30,6 +30,7 @@ CLAUDE.md.local
 # --- Playwright e2e output ---
 test-results/
 playwright-report/
+.auth/
 
 # --- OS / editor ---
 .DS_Store

@@ -7,11 +7,24 @@ import { defineConfig } from 'vite';
 // Tailwind v4 is CSS-first (config lives in src/index.css via @theme); the Vite
 // plugin replaces the old PostCSS flow. The `@/` alias matches the shadcn/ui
 // convention and the tsconfig `paths`. PWA (vite-plugin-pwa) is a v2 concern.
+// In dev the web app (5173) talks to the Control Plane (3000) through a proxy so
+// the browser stays same-origin — session/ceremony cookies work and there's no
+// CORS. This also keeps the WebAuthn ceremony origin = the web origin (RP_ORIGIN
+// default http://localhost:5173). In production the two are served same-origin
+// (tunnel / reverse proxy). The auth client uses relative /auth + /health URLs.
+const API_TARGET = 'http://localhost:3000';
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),
+    },
+  },
+  server: {
+    proxy: {
+      '/auth': { target: API_TARGET, changeOrigin: true },
+      '/health': { target: API_TARGET, changeOrigin: true },
     },
   },
   test: {

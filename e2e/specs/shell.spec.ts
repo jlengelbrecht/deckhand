@@ -40,9 +40,9 @@ test.describe('web shell', () => {
     page,
   }) => {
     await page.goto('/portfolio');
-    // The surface auto-focuses its heading on navigation (SR announcement), so
-    // start from the top of the reading order — the rail is first in the DOM.
-    await page.evaluate(() => document.querySelector<HTMLElement>('a[href],button')?.focus());
+    // The surface auto-focuses its heading on navigation (SR announcement); focus
+    // the first rail destination explicitly so the Tab walk starts deterministically.
+    await page.getByRole('link', { name: 'Portfolio' }).focus();
     await expect(page.locator(':focus')).toHaveAccessibleName('Portfolio');
     for (const name of ['Sessions', 'Decisions', 'Settings']) {
       await page.keyboard.press('Tab');

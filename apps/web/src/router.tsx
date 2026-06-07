@@ -7,27 +7,41 @@ import {
   useNavigate,
 } from '@tanstack/react-router';
 import type { RouterHistory } from '@tanstack/react-router';
+import type { AuthSession } from '@deckhand/contracts';
 import { EmptyState } from '@/components/empty-state';
 import { AppShell } from '@/components/layout/app-shell';
 import { Surface } from '@/components/layout/surface';
+import { getSession } from '@/features/auth/auth-api';
 import { DecisionsRoute } from '@/routes/decisions';
+import { LoginRoute } from '@/routes/login';
 import { PortfolioRoute } from '@/routes/portfolio';
 import { SessionsRoute } from '@/routes/sessions';
 import { SettingsRoute } from '@/routes/settings';
+import { SetupRoute } from '@/routes/setup';
 
-// Code-based routing (the story's documented fallback to file-based + the
-// router-plugin): it avoids a generated route tree and keeps unit tests simple,
-// while still giving type-safe `<Link>`s via the Register augmentation below.
-const rootRoute = createRootRoute({
-  component: () => (
-    <AppShell>
-      <Outlet />
-    </AppShell>
-  ),
-});
+// Resolve the session for route guards; on failure (API down / 500) fall back to
+// "unauthenticated" so navigation funnels safely to /login instead of throwing
+// inside beforeLoad (which has no error boundary). The login screen surfaces the
+// real error when the operator tries to act.
+async function guardSession(): Promise<AuthSession> {
+  try {
+    return await getSession();
+  } catch {
+    return { authenticated: false, setupRequired: false, operator: null };
+  }
+}
 
-// `/` redirects to the Portfolio surface (the operator's home). `replace` keeps
-// `/` out of history so Back from Portfolio doesn't bounce through the redirect.
+// Code-based routing (the documented fallback to file-based + the router-plugin):
+// it avoids a generated route tree and keeps unit tests simple, while still
+// giving type-safe `<Link>`s via the Register augmentation below.
+//
+// The root renders only the Outlet — the auth screens (/login, /setup) are
+// shell-less. The authenticated surfaces live under a pathless layout route that
+// renders the AppShell and gates entry on a valid operator session (FR-2). The
+// gate runs server-side via GET /auth/session, so it holds even behind the
+// tunnel.
+const rootRoute = createRootRoute({ component: () => <Outlet /> });
+
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
@@ -36,37 +50,80 @@ const indexRoute = createRoute({
   },
 });
 
-const portfolioRoute = createRoute({
+const loginRoute = createRoute({
   getParentRoute: () => rootRoute,
+  path: '/login',
+  beforeLoad: async () => {
+    const session = await guardSession();
+    if (session.setupRequired) throw redirect({ to: '/setup', replace: true });
+    if (session.authenticated) throw redirect({ to: '/portfolio', replace: true });
+  },
+  component: LoginRoute,
+});
+
+const setupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/setup',
+  beforeLoad: async () => {
+    const session = await guardSession();
+    if (!session.setupRequired) {
+      throw redirect({ to: session.authenticated ? '/portfolio' : '/login', replace: true });
+    }
+  },
+  component: SetupRoute,
+});
+
+// Pathless authenticated layout: renders the shell and gates all child surfaces.
+const authedLayoutRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  id: 'authenticated',
+  beforeLoad: async () => {
+    const session = await guardSession();
+    if (session.setupRequired) throw redirect({ to: '/setup', replace: true });
+    if (!session.authenticated) throw redirect({ to: '/login', replace: true });
+  },
+  component: () => (
+    <AppShell>
+      <Outlet />
+    </AppShell>
+  ),
+});
+
+const portfolioRoute = createRoute({
+  getParentRoute: () => authedLayoutRoute,
   path: '/portfolio',
   component: PortfolioRoute,
 });
 const sessionsRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => authedLayoutRoute,
   path: '/sessions',
   component: SessionsRoute,
 });
 const decisionsRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => authedLayoutRoute,
   path: '/decisions',
   component: DecisionsRoute,
 });
 const settingsRoute = createRoute({
-  getParentRoute: () => rootRoute,
+  getParentRoute: () => authedLayoutRoute,
   path: '/settings',
   component: SettingsRoute,
 });
 
 const routeTree = rootRoute.addChildren([
   indexRoute,
-  portfolioRoute,
-  sessionsRoute,
-  decisionsRoute,
-  settingsRoute,
+  loginRoute,
+  setupRoute,
+  authedLayoutRoute.addChildren([
+    portfolioRoute,
+    sessionsRoute,
+    decisionsRoute,
+    settingsRoute,
+  ]),
 ]);
 
 // Branded not-found, rendered inside the shell (root Outlet) so an unknown URL
-// keeps the nav + a recovery action instead of TanStack's bare "Not Found".
+// keeps a recovery action instead of TanStack's bare "Not Found".
 function NotFound(): React.JSX.Element {
   const navigate = useNavigate();
   return (
