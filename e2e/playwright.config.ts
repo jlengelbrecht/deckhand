@@ -56,6 +56,28 @@ export default defineConfig({
       dependencies: ['auth'],
       use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
     },
+    {
+      // Stage 0 (Story 2.4): boot a REAL Per-Host Agent against the e2e Control
+      // Plane (register host + project, mint token, dial in). `teardown` kills it
+      // after the terminal journey. Requires node-pty's native binary (installed).
+      name: 'agent-setup',
+      testMatch: /agent-setup\.spec\.ts/,
+      dependencies: ['auth'],
+      teardown: 'agent-teardown',
+      use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
+    },
+    {
+      name: 'agent-teardown',
+      testMatch: /agent-teardown\.spec\.ts/,
+    },
+    {
+      // Interactive web terminal journey (Story 2.4): spawn a session on the live
+      // agent, attach the browser terminal, round-trip I/O, reattach, terminate.
+      name: 'terminal',
+      testMatch: /terminal\.spec\.ts/,
+      dependencies: ['agent-setup'],
+      use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
+    },
   ],
   webServer: [
     {
