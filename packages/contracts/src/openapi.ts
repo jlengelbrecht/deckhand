@@ -265,6 +265,27 @@ export function buildOpenApiDocument(): Record<string, unknown> {
           },
         },
       },
+      // --- Coding-Agent sessions (FR-5, dual-guard, sessions:write) ----------
+      '/api/v1/sessions': {
+        post: {
+          operationId: 'spawnSession',
+          summary: 'Spawn a Coding-Agent session on a bound host+project',
+          security: SESSION_OR_TOKEN,
+          requestBody: { content: json('SessionSpawnRequest') },
+          responses: {
+            '201': { description: 'Spawned session', content: json('SessionSummary') },
+            '400': { description: 'Malformed request', content: problem },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (sessions:write)', content: problem },
+            '404': { description: 'Host/project unknown or not bound', content: problem },
+            '409': {
+              description: 'Host unreachable, Safety Envelope required, or per-project cap reached',
+              content: problem,
+            },
+            '502': { description: 'Agent failed to start the session', content: problem },
+          },
+        },
+      },
       // --- Representative scoped resource (FR-9, dual-guard) ------------------
       '/api/v1/identity': {
         get: {

@@ -6,7 +6,7 @@
 // session/gate/terminal tools stay registered-but-stubbed until their stories.
 import { z } from 'zod';
 import { hostIdSchema, projectIdSchema, sessionIdSchema } from '../ids.js';
-import { hostReachabilitySchema } from '../api/index.js';
+import { hostReachabilitySchema, sessionModeSchema } from '../api/index.js';
 
 export const MCP_TOOLS = [
   'reportHealth',
@@ -47,14 +47,27 @@ export const mcpReportHealth = {
   }),
 } satisfies McpTool;
 
+/**
+ * Spawn a Coding-Agent session (FR-5, AC1; Story 2.2). The Control Plane is the
+ * source of truth: it mints the `ses_` id, persists the Session row, enforces the
+ * per-project cap, and the unattended/reachability gates BEFORE calling this — so
+ * the Agent receives `sessionId` rather than minting one, and is a dumb executor
+ * ("start a coding agent for this id, in this project's workdir, in this mode").
+ * The result reports the OS pid + start time for observability (NFR-6); the Agent
+ * keys its own process map by `sessionId` (terminate/attach in 2.3/2.4).
+ */
 export const mcpSpawnSession = {
   name: 'spawnSession',
   description: 'Spawn a Coding-Agent session on the registered host.',
   args: z.object({
+    sessionId: sessionIdSchema,
     projectId: projectIdSchema,
-    mode: z.enum(['normal', 'unattended']),
+    mode: sessionModeSchema,
   }),
-  result: z.object({ sessionId: sessionIdSchema }),
+  result: z.object({
+    pid: z.number().int().nonnegative(),
+    startedAt: z.iso.datetime(),
+  }),
 } satisfies McpTool;
 
 export const mcpRunGate = {

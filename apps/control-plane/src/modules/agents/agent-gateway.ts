@@ -5,7 +5,9 @@ import type { WebSocket } from 'ws';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { mcpReportHealth } from '@deckhand/contracts';
 import { extractBearer } from '../../common/principal.js';
+import { withTimeout } from '../../common/with-timeout.js';
 import { ApiTokenService } from '../auth/api-token.service.js';
+import { AgentConnectionRegistry } from './agent-connection.registry.js';
 import { AgentsService } from './agents.service.js';
 import { WsTunnelTransport } from './ws-tunnel-transport.js';
 
@@ -60,6 +62,7 @@ export class AgentGateway implements OnGatewayConnection {
   constructor(
     private readonly tokens: ApiTokenService,
     private readonly agents: AgentsService,
+    private readonly connections: AgentConnectionRegistry,
   ) {}
 
   async handleConnection(socket: WebSocket, request: IncomingMessage): Promise<void> {
@@ -110,6 +113,9 @@ export class AgentGateway implements OnGatewayConnection {
       if (poll) clearInterval(poll);
       void client.close().catch(() => undefined);
       if (registered) {
+        // Drop the live-command entry (CAS on agentId — a newer connection that
+        // already re-registered this host is left intact), then deregister.
+        this.connections.remove(registered.hostId, registered.agentId);
         void this.agents
           .deregister(principal.operatorId, registered.hostId, registered.agentId)
           .catch((err) => this.logger.warn(`deregister failed: ${(err as Error).message}`));
@@ -139,6 +145,10 @@ export class AgentGateway implements OnGatewayConnection {
         agentVersion: health.agentVersion,
       });
       registered = { hostId: health.hostId, agentId };
+      // Publish the live MCP client so SessionsService can command this host's
+      // Agent (spawnSession). The registry is the authoritative liveness signal
+      // for spawn (the Host.reachability column can lag a drop).
+      this.connections.register(health.hostId, { client, agentId, operatorId: principal.operatorId });
     } catch (err) {
       this.logger.warn(`agent registration rejected: ${(err as Error).message}`);
       socket.close(CLOSE_REGISTRATION_FAILED, 'registration failed');
@@ -183,21 +193,4 @@ export class AgentGateway implements OnGatewayConnection {
     );
     return mcpReportHealth.result.parse(result.structuredContent);
   }
-}
-
-/** Reject if `promise` does not settle within `ms` — bounds a hung MCP call. */
-function withTimeout<T>(promise: Promise<T>, ms: number, message: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(message)), ms);
-    promise.then(
-      (value) => {
-        clearTimeout(timer);
-        resolve(value);
-      },
-      (err: unknown) => {
-        clearTimeout(timer);
-        reject(err as Error);
-      },
-    );
-  });
 }

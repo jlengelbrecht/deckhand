@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
 import { type AgentEnv, loadEnvOrExit } from './config/env.js';
 import { AGENT_VERSION, buildAgentMcpServer } from './mcp-server.js';
+import { SessionSpawner } from './session-spawner.js';
 import { WsTunnelTransport } from './transport/ws-tunnel-transport.js';
 
 // The Per-Host Agent (FR-4, AR-7). It shares ONLY @deckhand/contracts and dials
@@ -114,7 +115,12 @@ function connectOnce(env: AgentEnv, token: string, logger: AgentLogger): Promise
 
     socket.on('open', () => {
       opened = true;
-      const server = buildAgentMcpServer({ hostId: env.hostId, agentVersion: AGENT_VERSION });
+      const spawner = new SessionSpawner({
+        workspaceRoot: env.workspaceRoot,
+        codingAgentCmd: env.codingAgentCmd,
+        skipPermissionsFlag: env.skipPermissionsFlag,
+      });
+      const server = buildAgentMcpServer({ hostId: env.hostId, agentVersion: AGENT_VERSION, spawner });
       server.connect(new WsTunnelTransport(socket)).then(
         () => {
           established = true;

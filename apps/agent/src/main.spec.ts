@@ -47,6 +47,9 @@ describe('runAgent (reconnect loop, NFR-5)', () => {
         agentToken: 'dk_secretTokenValue123',
         hostId: 'host_01JABCDEFGHJKMNPQRSTVWXYZ0',
         logLevel: 'debug',
+        workspaceRoot: '/tmp/deckhand-workspaces',
+        codingAgentCmd: 'claude',
+        skipPermissionsFlag: '--dangerously-skip-permissions',
       },
       { once: true, write: (l) => lines.push(l) },
     );

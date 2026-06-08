@@ -198,9 +198,20 @@ describe('AgentsService (Story 2.1)', () => {
     expect(sent).toEqual([]);
   });
 
-  it('has NO arbitrary-command path — the agent module never touches child_process (AC5)', () => {
+  it('has NO arbitrary-command path — the CP reaches the VM only via typed tools, never child_process (AC5)', () => {
     const here = dirname(fileURLToPath(import.meta.url));
-    for (const file of ['agents.service.ts', 'agent-gateway.ts', 'ws-tunnel-transport.ts']) {
+    // Cover the whole Control-Plane → VM command surface introduced through 2.2:
+    // the agent connection lifecycle AND the sessions module that drives spawns.
+    // The CP must reach the VM ONLY via client.callTool — never a process spawn.
+    const files = [
+      'agents.service.ts',
+      'agent-gateway.ts',
+      'agent-connection.registry.ts',
+      'ws-tunnel-transport.ts',
+      '../sessions/sessions.service.ts',
+      '../sessions/sessions.controller.ts',
+    ];
+    for (const file of files) {
       const source = readFileSync(join(here, file), 'utf8');
       expect(source).not.toMatch(/child_process|node:child_process|execSync|spawnSync|\bexec\(/);
     }

@@ -9,6 +9,7 @@ import {
   hostIdSchema,
   operatorIdSchema,
   projectIdSchema,
+  sessionIdSchema,
   tokenIdSchema,
 } from '../ids.js';
 
@@ -100,6 +101,11 @@ export const API_SCOPES = [
   // A Per-Host Agent presents a token scoped to exactly this to open its
   // outbound MCP channel (FR-4, AC2; Story 2.1). Carries no REST authority.
   'agents:connect',
+  // Coding-Agent session control (FR-5/FR-6; Story 2.2 spawn, 2.3 list/attach/
+  // terminate). `sessions:write` authorizes spawn (and later terminate);
+  // `sessions:read` authorizes list/get.
+  'sessions:read',
+  'sessions:write',
 ] as const;
 export const apiScopeSchema = z.enum(API_SCOPES);
 export type ApiScope = z.infer<typeof apiScopeSchema>;
@@ -211,6 +217,49 @@ export const projectSummarySchema = z.object({
 });
 export type ProjectSummary = z.infer<typeof projectSummarySchema>;
 
+// --- Coding-Agent sessions (FR-5/FR-6; Story 2.2) --------------------------
+// The operator spawns a Coding-Agent session on a registered, reachable host
+// bound to a project. `normal` is interactive; `unattended` is skip-permissions
+// and is refused until a Safety Envelope is active (AR-16, Epic 5). The Session
+// is the `ses_` domain entity — distinct from the `OperatorSession` auth row.
+// NOTE: 2.2 only ever sets `spawning` → `running` (or `failed` on a spawn
+// error). The richer lifecycle (`blocked`/`terminated`/…) + live
+// `session.status.changed` events land with attach/list/terminate (Story 2.3).
+
+/** Interactive (`normal`) vs skip-permissions (`unattended`) spawn (FR-5). */
+export const sessionModeSchema = z.enum(['normal', 'unattended']);
+export type SessionMode = z.infer<typeof sessionModeSchema>;
+
+/** A session's lifecycle state. Story 2.2 surface: spawning → running | failed. */
+export const sessionStatusSchema = z.enum(['spawning', 'running', 'failed']);
+export type SessionStatus = z.infer<typeof sessionStatusSchema>;
+
+/** POST /api/v1/sessions — spawn a session on a bound host+project (AC1). */
+export const sessionSpawnRequestSchema = z.object({
+  hostId: hostIdSchema,
+  projectId: projectIdSchema,
+  mode: sessionModeSchema,
+});
+export type SessionSpawnRequest = z.infer<typeof sessionSpawnRequestSchema>;
+
+/**
+ * GET/POST /api/v1/sessions — a spawned session. `agentPid`/`startedAt` are the
+ * Agent-reported OS pid + start time (observability, NFR-6), null until the
+ * Coding-Agent process is confirmed running.
+ */
+export const sessionSummarySchema = z.object({
+  id: sessionIdSchema,
+  hostId: hostIdSchema,
+  projectId: projectIdSchema,
+  mode: sessionModeSchema,
+  status: sessionStatusSchema,
+  agentPid: z.number().int().nonnegative().nullable(),
+  startedAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type SessionSummary = z.infer<typeof sessionSummarySchema>;
+
 /**
  * Registry of named API schemas. Each entry becomes a
  * `components.schemas.<Name>` in the generated OpenAPI document. Order here is
@@ -232,6 +281,8 @@ export const apiSchemas = {
   HostSummary: hostSummarySchema,
   ProjectCreateRequest: projectCreateRequestSchema,
   ProjectSummary: projectSummarySchema,
+  SessionSpawnRequest: sessionSpawnRequestSchema,
+  SessionSummary: sessionSummarySchema,
 } as const;
 
 export type ApiSchemaName = keyof typeof apiSchemas;

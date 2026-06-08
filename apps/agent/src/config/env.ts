@@ -7,6 +7,11 @@
 // — its VALUE is never echoed in any error message (only the variable name).
 import { z } from 'zod';
 import { hostIdSchema } from '@deckhand/contracts';
+import {
+  DEFAULT_CODING_AGENT_CMD,
+  DEFAULT_SKIP_PERMISSIONS_FLAG,
+  defaultWorkspaceRoot,
+} from '../session-spawner.js';
 
 const envSchema = z.object({
   // Required: the Control Plane's outbound MCP endpoint, e.g.
@@ -45,6 +50,12 @@ const envSchema = z.object({
       message: 'AGENT_LOG_LEVEL must be one of: debug, info, warn, error',
     })
     .default('info'),
+  // Optional (Story 2.2): session-spawner configuration. The Coding-Agent process
+  // starts in `<AGENT_WORKSPACE_ROOT>/<projectId>`; `unattended` sessions append
+  // the skip-permissions flag (FR-5). All have documented defaults.
+  AGENT_WORKSPACE_ROOT: z.string().min(1).default(defaultWorkspaceRoot()),
+  AGENT_CODING_AGENT_CMD: z.string().min(1).default(DEFAULT_CODING_AGENT_CMD),
+  AGENT_SKIP_PERMISSIONS_FLAG: z.string().min(1).default(DEFAULT_SKIP_PERMISSIONS_FLAG),
 });
 
 /** Validated, camelCase Agent configuration. */
@@ -54,6 +65,12 @@ export interface AgentEnv {
   agentToken: string;
   hostId: string;
   logLevel: 'debug' | 'info' | 'warn' | 'error';
+  /** Root under which per-project session working directories are created (Story 2.2). */
+  workspaceRoot: string;
+  /** The Coding-Agent command to spawn (default `claude`). */
+  codingAgentCmd: string;
+  /** Flag appended for `unattended` (skip-permissions) sessions (FR-5). */
+  skipPermissionsFlag: string;
 }
 
 export type ValidateEnvResult =
@@ -76,6 +93,9 @@ export function validateEnv(source: Record<string, unknown> = process.env): Vali
         agentToken: parsed.data.DECKHAND_AGENT_TOKEN,
         hostId: parsed.data.DECKHAND_HOST_ID,
         logLevel: parsed.data.AGENT_LOG_LEVEL,
+        workspaceRoot: parsed.data.AGENT_WORKSPACE_ROOT,
+        codingAgentCmd: parsed.data.AGENT_CODING_AGENT_CMD,
+        skipPermissionsFlag: parsed.data.AGENT_SKIP_PERMISSIONS_FLAG,
       },
     };
   }

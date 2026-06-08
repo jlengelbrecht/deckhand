@@ -93,6 +93,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Spawn a Coding-Agent session on a bound host+project */
+        post: operations["spawnSession"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tokens": {
         parameters: {
             query?: never;
@@ -295,7 +312,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
-        ApiScope: "identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect";
+        ApiScope: "identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write";
         AuthSession: {
             authenticated: boolean;
             operator: {
@@ -360,20 +377,41 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        SessionSpawnRequest: {
+            hostId: string;
+            /** @enum {string} */
+            mode: "normal" | "unattended";
+            projectId: string;
+        };
+        SessionSummary: {
+            agentPid: number | null;
+            /** Format: date-time */
+            createdAt: string;
+            hostId: string;
+            id: string;
+            /** @enum {string} */
+            mode: "normal" | "unattended";
+            projectId: string;
+            startedAt: string | null;
+            /** @enum {string} */
+            status: "spawning" | "running" | "failed";
+            /** Format: date-time */
+            updatedAt: string;
+        };
         SetupBeginRequest: {
             /** Format: email */
             email: string;
         };
         TokenIssueRequest: {
             name: string;
-            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect")[];
+            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write")[];
         };
         TokenIssued: {
             /** Format: date-time */
             createdAt: string;
             id: string;
             name: string;
-            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect")[];
+            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write")[];
             token: string;
         };
         TokenSummary: {
@@ -383,7 +421,7 @@ export interface components {
             lastUsedAt: string | null;
             name: string;
             revokedAt: string | null;
-            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect")[];
+            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write")[];
         };
         TotpEnrollment: {
             otpauthUri: string;
@@ -818,6 +856,84 @@ export interface operations {
             };
             /** @description No such project */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    spawnSession: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SessionSpawnRequest"];
+            };
+        };
+        responses: {
+            /** @description Spawned session */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionSummary"];
+                };
+            };
+            /** @description Malformed request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Out of scope (sessions:write) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Host/project unknown or not bound */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Host unreachable, Safety Envelope required, or per-project cap reached */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Agent failed to start the session */
+            502: {
                 headers: {
                     [name: string]: unknown;
                 };

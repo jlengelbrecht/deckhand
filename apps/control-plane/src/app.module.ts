@@ -12,6 +12,7 @@ import { AuthModule } from './modules/auth/auth.module.js';
 import { HostsModule } from './modules/hosts/hosts.module.js';
 import { ProjectsModule } from './modules/projects/projects.module.js';
 import { RealtimeModule } from './modules/realtime/realtime.module.js';
+import { SessionsModule } from './modules/sessions/sessions.module.js';
 
 /**
  * Root module. Built dynamically from the validated {@link Env} so config + the
@@ -33,6 +34,7 @@ export class AppModule {
         ProjectsModule,
         RealtimeModule,
         AgentsModule,
+        SessionsModule,
       ],
       controllers: [AppController],
       providers: [

@@ -6,6 +6,7 @@ import type { ApiScope } from '@deckhand/contracts';
 import type { Principal } from '../../common/principal.js';
 import type { ApiTokenService } from '../auth/api-token.service.js';
 import type { AgentsService } from './agents.service.js';
+import { AgentConnectionRegistry } from './agent-connection.registry.js';
 import { AgentGateway, verifyAgentUpgrade } from './agent-gateway.js';
 
 const req = (headers: Record<string, string | undefined>): IncomingMessage =>
@@ -55,6 +56,9 @@ function fakeAgents(): {
   return { service, rejections };
 }
 
+/** The reject paths never reach registration, so a fresh empty registry suffices. */
+const fakeRegistry = (): AgentConnectionRegistry => new AgentConnectionRegistry();
+
 const principal = (scopes: ApiScope[]): Principal => ({
   kind: 'scoped-token',
   operatorId: 'op_01JABCDEFGHJKMNPQRSTVWXYZ0',
@@ -65,7 +69,7 @@ const principal = (scopes: ApiScope[]): Principal => ({
 describe('AgentGateway.handleConnection (reject paths are closed + audited, AC3)', () => {
   it('rejects + audits a browser Origin that bypassed verifyClient (defense-in-depth)', async () => {
     const { service: agents, rejections } = fakeAgents();
-    const gw = new AgentGateway(fakeTokens(principal(['agents:connect'])), agents);
+    const gw = new AgentGateway(fakeTokens(principal(['agents:connect'])), agents, fakeRegistry());
     const { socket, closes } = fakeSocket();
 
     await gw.handleConnection(socket, req({ origin: 'https://evil.example' }));
@@ -76,7 +80,7 @@ describe('AgentGateway.handleConnection (reject paths are closed + audited, AC3)
 
   it('rejects + audits a missing Authorization header', async () => {
     const { service: agents, rejections } = fakeAgents();
-    const gw = new AgentGateway(fakeTokens(principal(['agents:connect'])), agents);
+    const gw = new AgentGateway(fakeTokens(principal(['agents:connect'])), agents, fakeRegistry());
     const { socket, closes } = fakeSocket();
 
     await gw.handleConnection(socket, req({}));
@@ -87,7 +91,7 @@ describe('AgentGateway.handleConnection (reject paths are closed + audited, AC3)
 
   it('rejects + audits an invalid/revoked token (validate → null)', async () => {
     const { service: agents, rejections } = fakeAgents();
-    const gw = new AgentGateway(fakeTokens(null), agents);
+    const gw = new AgentGateway(fakeTokens(null), agents, fakeRegistry());
     const { socket, closes } = fakeSocket();
 
     await gw.handleConnection(socket, req({ authorization: 'Bearer dk_revoked' }));
@@ -99,7 +103,7 @@ describe('AgentGateway.handleConnection (reject paths are closed + audited, AC3)
   it('rejects + audits a valid token lacking the agents:connect scope', async () => {
     const { service: agents, rejections } = fakeAgents();
     const p = principal([]); // no agents:connect
-    const gw = new AgentGateway(fakeTokens(p), agents);
+    const gw = new AgentGateway(fakeTokens(p), agents, fakeRegistry());
     const { socket, closes } = fakeSocket();
 
     await gw.handleConnection(socket, req({ authorization: 'Bearer dk_wrongscope' }));

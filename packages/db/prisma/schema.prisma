@@ -31,6 +31,7 @@ model Operator {
   apiTokens           ApiToken[]
   hosts               Host[]
   projects            Project[]
+  codingSessions      Session[]
 
   @@map("operators")
 }
@@ -157,6 +158,7 @@ model Host {
 
   operator     Operator      @relation(fields: [operatorId], references: [id], onDelete: Cascade)
   projectHosts ProjectHost[]
+  sessions     Session[]
 
   @@unique([operatorId, name])
   @@index([operatorId], map: "idx_hosts_operator_id")
@@ -178,6 +180,7 @@ model Project {
 
   operator     Operator      @relation(fields: [operatorId], references: [id], onDelete: Cascade)
   projectHosts ProjectHost[]
+  sessions     Session[]
 
   @@unique([operatorId, name])
   @@index([operatorId], map: "idx_projects_operator_id")
@@ -200,6 +203,39 @@ model ProjectHost {
   @@unique([projectId, hostId])
   @@index([hostId], map: "idx_project_hosts_host_id")
   @@map("project_hosts")
+}
+
+/// A Coding-Agent session spawned on a registered host bound to a project (FR-5;
+/// Story 2.2). This is the `ses_` coding-session domain entity — DISTINCT from the
+/// `OperatorSession`/operator_sessions auth row. The Control Plane is the source of
+/// truth: it mints the `ses_` id, enforces the per-project cap + unattended-needs-
+/// envelope + reachability gates, then commands the Agent (via the typed
+/// `spawnSession` MCP tool) to start the process. `status` is `spawning` on insert,
+/// flipped to `running` once the Agent confirms the process (recording `agentPid` +
+/// `startedAt`), or `failed` if the Agent could not start it. MUTABLE. The richer
+/// lifecycle (terminate/attach + live status events) lands with Story 2.3.
+model Session {
+  id         String    @id
+  operatorId String    @map("operator_id")
+  hostId     String    @map("host_id")
+  projectId  String    @map("project_id")
+  mode       String
+  status     String    @default("spawning")
+  agentPid   Int?      @map("agent_pid")
+  startedAt  DateTime? @map("started_at")
+  createdAt  DateTime  @default(now()) @map("created_at")
+  updatedAt  DateTime  @updatedAt @map("updated_at")
+
+  operator Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  // A host with live sessions is protected from deletion (mirrors ProjectHost's
+  // Restrict); deleting a project cascades its sessions away.
+  host     Host     @relation(fields: [hostId], references: [id], onDelete: Restrict)
+  project  Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([operatorId], map: "idx_sessions_operator_id")
+  @@index([projectId], map: "idx_sessions_project_id")
+  @@index([hostId], map: "idx_sessions_host_id")
+  @@map("sessions")
 }
 
 /// Append-only audit trail (NFR-4). Insert-only: no update/delete path at the DB layer.

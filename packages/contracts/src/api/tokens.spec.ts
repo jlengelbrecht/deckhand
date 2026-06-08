@@ -14,7 +14,7 @@ describe('scoped-token DTOs (Story 1.5)', () => {
     expect(API_SCOPES).toContain('identity:read');
     expect(API_SCOPES).toContain('tokens:read');
     expect(apiScopeSchema.parse('identity:read')).toBe('identity:read');
-    expect(() => apiScopeSchema.parse('sessions:write')).toThrow();
+    expect(() => apiScopeSchema.parse('gates:write')).toThrow();
   });
 
   describe('tokenIssueRequest', () => {

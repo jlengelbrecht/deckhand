@@ -64,6 +64,15 @@ const envSchema = z.object({
     .min(1, 'SESSION_TTL_HOURS must be between 1 and 720')
     .max(720, 'SESSION_TTL_HOURS must be between 1 and 720')
     .default(12),
+  // --- Coding-Agent sessions (FR-5; Story 2.2) ---------------------------
+  // Optional: max concurrent (spawning|running) sessions per project (1..100).
+  // The cap is enforced in a serializable transaction at spawn (AC4). Default 5.
+  SESSIONS_MAX_PER_PROJECT: z.coerce
+    .number({ message: 'SESSIONS_MAX_PER_PROJECT must be a whole number (1..100)' })
+    .int('SESSIONS_MAX_PER_PROJECT must be a whole number (1..100)')
+    .min(1, 'SESSIONS_MAX_PER_PROJECT must be between 1 and 100')
+    .max(100, 'SESSIONS_MAX_PER_PROJECT must be between 1 and 100')
+    .default(5),
 })
   // Production must not run on the localhost WebAuthn defaults — the ceremony
   // origin/RP id must match the real deployment domain or every passkey fails.
@@ -118,6 +127,8 @@ export interface Env {
   rpOrigins: string[];
   /** Operator session lifetime in hours. */
   sessionTtlHours: number;
+  /** Max concurrent (spawning|running) Coding-Agent sessions per project (AC4). */
+  sessionsMaxPerProject: number;
 }
 
 export type ValidateEnvResult =
@@ -147,6 +158,7 @@ export function validateEnv(source: Record<string, unknown> = process.env): Vali
           .map((o) => o.trim())
           .filter((o) => o.length > 0),
         sessionTtlHours: parsed.data.SESSION_TTL_HOURS,
+        sessionsMaxPerProject: parsed.data.SESSIONS_MAX_PER_PROJECT,
       },
     };
   }

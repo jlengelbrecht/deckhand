@@ -61,12 +61,58 @@ describe('MCP tool contracts (Story 2.1)', () => {
     });
   });
 
-  it('brands spawnSession ids so a wrong-domain id is rejected', () => {
-    expect(
-      mcpSpawnSession.args.safeParse({ projectId: id.project.generate(), mode: 'normal' }).success,
-    ).toBe(true);
-    expect(
-      mcpSpawnSession.args.safeParse({ projectId: id.host.generate(), mode: 'normal' }).success,
-    ).toBe(false);
+  describe('spawnSession — Control-Plane-minted id, dumb-executor args (Story 2.2)', () => {
+    it('accepts a CP-supplied ses_ id + prj_ id + mode', () => {
+      expect(
+        mcpSpawnSession.args.safeParse({
+          sessionId: id.session.generate(),
+          projectId: id.project.generate(),
+          mode: 'normal',
+        }).success,
+      ).toBe(true);
+      expect(
+        mcpSpawnSession.args.safeParse({
+          sessionId: id.session.generate(),
+          projectId: id.project.generate(),
+          mode: 'unattended',
+        }).success,
+      ).toBe(true);
+    });
+
+    it('brands the ids so a wrong-domain id is rejected', () => {
+      expect(
+        mcpSpawnSession.args.safeParse({
+          sessionId: id.host.generate(),
+          projectId: id.project.generate(),
+          mode: 'normal',
+        }).success,
+      ).toBe(false);
+      expect(
+        mcpSpawnSession.args.safeParse({
+          sessionId: id.session.generate(),
+          projectId: id.host.generate(),
+          mode: 'normal',
+        }).success,
+      ).toBe(false);
+    });
+
+    it('rejects an unknown mode', () => {
+      expect(
+        mcpSpawnSession.args.safeParse({
+          sessionId: id.session.generate(),
+          projectId: id.project.generate(),
+          mode: 'turbo',
+        }).success,
+      ).toBe(false);
+    });
+
+    it('result reports the OS pid + ISO startedAt (NFR-6 observability)', () => {
+      const result = { pid: 4242, startedAt: '2026-06-07T12:00:00.000Z' };
+      expect(mcpSpawnSession.result.parse(result)).toEqual(result);
+      expect(mcpSpawnSession.result.safeParse({ pid: -1, startedAt: result.startedAt }).success).toBe(
+        false,
+      );
+      expect(mcpSpawnSession.result.safeParse({ pid: 1, startedAt: 'nope' }).success).toBe(false);
+    });
   });
 });

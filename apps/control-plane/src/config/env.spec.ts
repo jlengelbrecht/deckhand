@@ -87,6 +87,7 @@ describe('validateEnv', () => {
     expect(result.env.rpName).toBe('Deckhand');
     expect(result.env.rpOrigins).toEqual(['http://localhost:5173']);
     expect(result.env.sessionTtlHours).toBe(12);
+    expect(result.env.sessionsMaxPerProject).toBe(5);
     expect(result.env.authEncryptionKey).toBe(VALID_KEY);
   });
 

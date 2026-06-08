@@ -74,10 +74,21 @@ describe('Prisma schema contract', () => {
   });
 
   it('keeps the auth session distinct from the coding Session entity (ses_)', () => {
-    // The auth session is OperatorSession/operator_sessions — never the bare
-    // Session/sessions name reserved for the Epic-2 coding-session domain.
-    expect(schema).not.toMatch(/model Session\s*{/);
-    expect(schema).not.toMatch(/@@map\("sessions"\)/);
+    // Both now exist (Story 2.2 added the coding Session): the auth session is
+    // OperatorSession/operator_sessions; the coding session is Session/sessions.
+    // The OperatorSession block must map to operator_sessions, never sessions.
+    const authBlock = schema.match(/model OperatorSession\s*{[\s\S]*?@@map\("operator_sessions"\)\s*}/)?.[0] ?? '';
+    expect(authBlock).toMatch(/@@map\("operator_sessions"\)/);
+    expect(authBlock).not.toMatch(/@@map\("sessions"\)/);
+  });
+
+  it('declares the coding Session entity, distinct from operator_sessions (Story 2.2)', () => {
+    expect(schema).toMatch(/model Session\s*{/);
+    const sessionBlock = schema.match(/model Session\s*{[\s\S]*?@@map\("sessions"\)\s*}/)?.[0] ?? '';
+    expect(sessionBlock).toMatch(/@@map\("sessions"\)/);
+    // It carries host/project/mode/status — the Epic-2 spawn entity, not auth.
+    expect(sessionBlock).toMatch(/host_id/);
+    expect(sessionBlock).toMatch(/project_id/);
   });
 
   it('declares the short-lived WebAuthn challenge table', () => {
@@ -136,7 +147,11 @@ describe('Prisma schema contract', () => {
   });
 
   it('keeps the registry tables distinct from the coding Session entity (ses_)', () => {
-    // hosts/projects (FR-3) are not the Epic-2 coding Session domain.
-    expect(schema).not.toMatch(/@@map\("sessions"\)/);
+    // hosts/projects (FR-3) are not the coding Session domain — their own blocks
+    // map to hosts/projects, while the Session entity (Story 2.2) references them.
+    const hostBlock = schema.match(/model Host\s*{[\s\S]*?@@map\("hosts"\)\s*}/)?.[0] ?? '';
+    const projectBlock = schema.match(/model Project\s*{[\s\S]*?@@map\("projects"\)\s*}/)?.[0] ?? '';
+    expect(hostBlock).not.toMatch(/@@map\("sessions"\)/);
+    expect(projectBlock).not.toMatch(/@@map\("sessions"\)/);
   });
 });

@@ -7,6 +7,7 @@ import {
   mcpSpawnSession,
 } from '@deckhand/contracts';
 import { z } from 'zod';
+import { defaultSessionSpawner, type SessionSpawner } from './session-spawner.js';
 
 /** This Agent build's version — reported during registration (AC4). */
 export const AGENT_VERSION = '0.0.0';
@@ -18,6 +19,8 @@ export interface AgentMcpOptions {
   agentVersion?: string;
   /** Injectable for tests; defaults to `process.uptime()`. */
   uptimeSec?: () => number;
+  /** The session executor (FR-5; Story 2.2). Defaults to one built from env. */
+  spawner?: SessionSpawner;
 }
 
 /**
@@ -36,6 +39,28 @@ export function buildHealthReport(hostId: string, agentVersion: string, uptimeSe
     reachability,
     uptimeSec: Math.max(0, Math.floor(uptimeSec)),
   });
+}
+
+/**
+ * Run the `spawnSession` tool (FR-5, AC1; Story 2.2) and shape the MCP result. A
+ * successful spawn returns the contract result as `structuredContent`; a failure
+ * (bad args, command-not-found, duplicate id) returns a typed `isError` result so
+ * the Control Plane marks the session row `failed` rather than crashing the Agent.
+ * Pure over the injected spawner so it is unit-testable without an MCP client.
+ */
+export function runSpawnSession(spawner: SessionSpawner, args: z.infer<typeof mcpSpawnSession.args>) {
+  try {
+    const result = spawner.spawn(args);
+    return {
+      content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+      structuredContent: result,
+    };
+  } catch (err) {
+    return {
+      isError: true as const,
+      content: [{ type: 'text' as const, text: `spawnSession failed: ${(err as Error).message}` }],
+    };
+  }
 }
 
 /** Typed "registered but not yet implemented" result for the inert tools. */
@@ -62,6 +87,7 @@ function notImplemented(tool: string, sinceStory: string) {
 export function buildAgentMcpServer(opts: AgentMcpOptions): McpServer {
   const agentVersion = opts.agentVersion ?? AGENT_VERSION;
   const uptime = opts.uptimeSec ?? (() => process.uptime());
+  const spawner = opts.spawner ?? defaultSessionSpawner();
 
   const server = new McpServer({ name: 'deckhand-agent', version: agentVersion });
 
@@ -81,10 +107,18 @@ export function buildAgentMcpServer(opts: AgentMcpOptions): McpServer {
     },
   );
 
+  // spawnSession is LIVE in 2.2: the Control Plane (MCP client) calls it with the
+  // id it already minted + persisted; the Agent starts the process and reports the
+  // pid + start time. A spawn failure surfaces as a typed MCP error result so the
+  // Control Plane marks the session row `failed`.
   server.registerTool(
     mcpSpawnSession.name,
-    { description: mcpSpawnSession.description, inputSchema: mcpSpawnSession.args.shape },
-    () => notImplemented(mcpSpawnSession.name, '2.2'),
+    {
+      description: mcpSpawnSession.description,
+      inputSchema: mcpSpawnSession.args.shape,
+      outputSchema: mcpSpawnSession.result.shape,
+    },
+    (args) => runSpawnSession(spawner, args),
   );
 
   server.registerTool(

@@ -10,7 +10,7 @@ import {
 } from './index.js';
 
 describe('registry DTOs (Story 1.6)', () => {
-  it('adds host/project scopes to the vocabulary (plus the Story 2.1 agent scope)', () => {
+  it('adds host/project scopes to the vocabulary (plus the agent + session scopes)', () => {
     expect([...API_SCOPES].sort()).toEqual([
       'agents:connect',
       'hosts:read',
@@ -18,6 +18,8 @@ describe('registry DTOs (Story 1.6)', () => {
       'identity:read',
       'projects:read',
       'projects:write',
+      'sessions:read',
+      'sessions:write',
       'tokens:read',
     ]);
   });
