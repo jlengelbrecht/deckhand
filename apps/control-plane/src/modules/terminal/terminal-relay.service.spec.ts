@@ -34,6 +34,23 @@ function fakeWs() {
 const OP = 'op_1';
 
 describe('TerminalRelayService (Story 2.4)', () => {
+  it('flushes the agent early frames (scrollback replay sent during gateway auth) on pair', () => {
+    // The agent replays its buffer the instant its dial-back opens — BEFORE the
+    // gateway finishes async auth + wires the relay listener — so the gateway
+    // captures those frames and hands them to registerAgent. They must reach the
+    // browser in order once paired (the regression that an e2e caught: a dropped
+    // banner left the terminal blank).
+    const relay = new TerminalRelayService();
+    const browser = fakeWs();
+    const agent = fakeWs();
+    const banner = Buffer.from('deckhand-fake-agent ready\r\n');
+
+    relay.registerAgent('s0', agent.ws, OP, [{ data: banner, isBinary: true }]);
+    relay.registerBrowser('s0', browser.ws, OP);
+
+    expect(browser.sent).toEqual([{ data: banner, binary: true }]);
+  });
+
   it('pumps frames both ways once browser + agent are paired (binary stays binary)', () => {
     const relay = new TerminalRelayService();
     const browser = fakeWs();

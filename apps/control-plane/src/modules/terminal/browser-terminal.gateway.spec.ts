@@ -20,6 +20,7 @@ function fakeWs() {
       (handlers[event] ??= []).push(cb);
       return ws;
     }),
+    off: vi.fn(),
   };
   return Object.assign(ws as unknown as WebSocket, {
     emit: (event: string) => handlers[event]?.forEach((cb) => cb()),
@@ -145,7 +146,7 @@ describe('BrowserTerminalGateway (Story 2.4)', () => {
     await gateway.handleConnection(ws, request({ cookie: 'deckhand.session=s', url: url(sessionId) }));
 
     expect(d.openTerminalStream).toHaveBeenCalledWith(hostId, sessionId);
-    expect(d.registerBrowser).toHaveBeenCalledWith('term_1', ws, operatorId);
+    expect(d.registerBrowser).toHaveBeenCalledWith('term_1', ws, operatorId, []);
     expect(d.auditRecord).toHaveBeenCalledWith({
       actor: operatorId,
       action: 'session.terminal.attached',
@@ -155,7 +156,11 @@ describe('BrowserTerminalGateway (Story 2.4)', () => {
     expect(ws.close).not.toHaveBeenCalled();
   });
 
-  it('rejects a second concurrent attach to the same session (D2, 4409)', async () => {
+  it('supersedes a prior attach to the same session — newest wins (D2)', async () => {
+    // A reattach (reload / reconnect / dev StrictMode remount) is the same operator
+    // re-attaching; the newcomer must WIN (rejecting it broke reattach — AC2). The
+    // prior socket is closed (4409, fatal for the old client) and the new one
+    // registers.
     const { gateway, d } = makeGateway({ cookieSession: { operatorId } });
     const first = fakeWs();
     const second = fakeWs();
@@ -163,8 +168,9 @@ describe('BrowserTerminalGateway (Story 2.4)', () => {
     await gateway.handleConnection(first, request({ cookie: 'deckhand.session=s', url: url(sessionId) }));
     await gateway.handleConnection(second, request({ cookie: 'deckhand.session=s', url: url(sessionId) }));
 
-    expect(second.close).toHaveBeenCalledWith(4409, expect.any(String));
-    expect(d.registerBrowser).toHaveBeenCalledTimes(1); // only the first attached
+    expect(first.close).toHaveBeenCalledWith(4409, expect.any(String)); // prior superseded
+    expect(second.close).not.toHaveBeenCalled(); // newcomer wins
+    expect(d.registerBrowser).toHaveBeenCalledTimes(2);
   });
 
   it('frees the session slot when the first attach closes (re-attach allowed)', async () => {

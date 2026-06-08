@@ -13,7 +13,7 @@ export const WS_CLOSE_CONFLICT = 4409;
 export const WS_CLOSE_IDLE = 4410;
 
 /** A frame buffered before pairing, replayed in arrival order once paired. */
-interface BufferedFrame {
+export interface BufferedFrame {
   data: RawData;
   isBinary: boolean;
 }
@@ -82,7 +82,12 @@ export class TerminalRelayService {
    * (the per-session single-attach guard lives in the gateway). `operatorId` is
    * the session owner — the agent dial-back must resolve to the same operator.
    */
-  registerBrowser(streamId: string, socket: WebSocket, operatorId: string): void {
+  registerBrowser(
+    streamId: string,
+    socket: WebSocket,
+    operatorId: string,
+    earlyFrames: BufferedFrame[] = [],
+  ): void {
     const entry = this.ensure(streamId);
     if (entry.browser) {
       // A second browser for the same stream — reject the newcomer, keep the live one.
@@ -92,6 +97,9 @@ export class TerminalRelayService {
     entry.browser = socket;
     entry.expectedOperatorId = operatorId;
     this.wire(streamId, entry, 'browser', socket);
+    // Frames captured during the gateway's async auth (before this listener was
+    // wired) are replayed first, in arrival order.
+    for (const f of earlyFrames) this.ingest(streamId, entry, 'browser', f.data, f.isBinary);
     this.tryPair(streamId, entry);
   }
 
@@ -100,7 +108,12 @@ export class TerminalRelayService {
    * from the dial-back token; it is checked against the browser's expected owner
    * at pair time (strict binding).
    */
-  registerAgent(streamId: string, socket: WebSocket, operatorId: string): void {
+  registerAgent(
+    streamId: string,
+    socket: WebSocket,
+    operatorId: string,
+    earlyFrames: BufferedFrame[] = [],
+  ): void {
     const entry = this.ensure(streamId);
     if (entry.agent) {
       this.closeSocket(socket, WS_CLOSE_CONFLICT, 'stream already has an agent');
@@ -109,6 +122,11 @@ export class TerminalRelayService {
     entry.agent = socket;
     entry.agentOperatorId = operatorId;
     this.wire(streamId, entry, 'agent', socket);
+    // The Agent replays its scrollback the instant its dial-back opens — those
+    // frames arrive during the gateway's async auth, BEFORE this listener was
+    // wired, so the gateway captures them and we replay them here in order. This
+    // is what makes the first attach + every reattach actually show the buffer.
+    for (const f of earlyFrames) this.ingest(streamId, entry, 'agent', f.data, f.isBinary);
     this.tryPair(streamId, entry);
   }
 
@@ -160,12 +178,7 @@ export class TerminalRelayService {
     socket.on('message', (data: RawData, isBinary: boolean) => {
       const e = this.streams.get(streamId);
       if (!e) return;
-      if (!e.paired) {
-        (side === 'browser' ? e.browserBuffer : e.agentBuffer).push({ data, isBinary });
-        return;
-      }
-      const to = side === 'browser' ? e.agent : e.browser;
-      this.forward(streamId, to, data, isBinary);
+      this.ingest(streamId, e, side, data, isBinary);
     });
     const teardown = (): void => this.close(streamId);
     socket.on('close', teardown);
@@ -207,6 +220,21 @@ export class TerminalRelayService {
 
     this.startHeartbeat(streamId, entry);
     this.logger.log(`terminal stream ${streamId} paired`);
+  }
+
+  /** Buffer (pre-pair) or forward (post-pair) one frame from a side to its partner. */
+  private ingest(
+    streamId: string,
+    entry: PendingStream,
+    side: 'browser' | 'agent',
+    data: RawData,
+    isBinary: boolean,
+  ): void {
+    if (!entry.paired) {
+      (side === 'browser' ? entry.browserBuffer : entry.agentBuffer).push({ data, isBinary });
+      return;
+    }
+    this.forward(streamId, side === 'browser' ? entry.agent : entry.browser, data, isBinary);
   }
 
   /** Forward one frame to a peer, preserving binary/text framing. */

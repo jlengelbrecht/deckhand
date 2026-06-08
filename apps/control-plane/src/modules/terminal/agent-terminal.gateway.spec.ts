@@ -8,7 +8,7 @@ import type { TerminalRelayService } from './terminal-relay.service.js';
 import type { ApiTokenService } from '../auth/api-token.service.js';
 
 function fakeWs() {
-  return { close: vi.fn() } as unknown as WebSocket;
+  return { close: vi.fn(), on: vi.fn(), off: vi.fn() } as unknown as WebSocket;
 }
 
 function request(opts: { origin?: string; auth?: string; url?: string }): IncomingMessage {
@@ -80,7 +80,7 @@ describe('AgentTerminalGateway (Story 2.4)', () => {
     const { gateway, registerAgent } = makeGateway(okToken);
     const ws = fakeWs();
     await gateway.handleConnection(ws, request({ auth: 'Bearer dk_x', url: streamUrl }));
-    expect(registerAgent).toHaveBeenCalledWith('term_1', ws, 'op_1');
+    expect(registerAgent).toHaveBeenCalledWith('term_1', ws, 'op_1', []);
     expect(ws.close).not.toHaveBeenCalled();
   });
 });
