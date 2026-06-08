@@ -4,6 +4,10 @@ import userEvent from '@testing-library/user-event';
 import { TerminalPane, type TerminalHandle } from './terminal-pane.js';
 import type { TerminalSocketLike } from './terminal-socket.js';
 
+// The inline hook-gate prompt has its own spec + data providers; stub it here so
+// the terminal-pane tests stay focused on the stream (no QueryClient/network).
+vi.mock('@/features/co-pilot/approval-prompt', () => ({ SessionApprovalGate: () => null }));
+
 afterEach(cleanup);
 
 /** A controllable fake socket + a way to drive its message/close callbacks. */

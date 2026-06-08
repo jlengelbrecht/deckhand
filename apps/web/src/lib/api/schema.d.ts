@@ -129,6 +129,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{sessionId}/approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List a session's hook-gate approvals (filter by status) */
+        get: operations["listSessionApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{sessionId}/approvals/{approvalId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve or deny a pending hook-gate (optionally always-allow) */
+        post: operations["resolveSessionApproval"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/tokens": {
         parameters: {
             query?: never;
@@ -331,7 +365,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
-        ApiScope: "identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write" | "sessions:attach";
+        ApiScope: "identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write" | "sessions:attach" | "sessions:approve";
         AuthSession: {
             authenticated: boolean;
             operator: {
@@ -396,6 +430,25 @@ export interface components {
             /** Format: date-time */
             updatedAt: string;
         };
+        ResolveApprovalRequest: {
+            /** @enum {string} */
+            decision: "approve" | "deny";
+            /** @enum {string} */
+            scope: "once" | "always";
+        };
+        SessionApprovalSummary: {
+            id: string;
+            reason: string | null;
+            /** Format: date-time */
+            requestedAt: string;
+            resolvedAt: string | null;
+            scope: ("once" | "always") | null;
+            sessionId: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "denied" | "expired";
+            toolName: string;
+            toolSummary: string;
+        };
         SessionSpawnRequest: {
             hostId: string;
             /** @enum {string} */
@@ -425,14 +478,14 @@ export interface components {
         };
         TokenIssueRequest: {
             name: string;
-            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write" | "sessions:attach")[];
+            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write" | "sessions:attach" | "sessions:approve")[];
         };
         TokenIssued: {
             /** Format: date-time */
             createdAt: string;
             id: string;
             name: string;
-            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write" | "sessions:attach")[];
+            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write" | "sessions:attach" | "sessions:approve")[];
             token: string;
         };
         TokenSummary: {
@@ -442,7 +495,7 @@ export interface components {
             lastUsedAt: string | null;
             name: string;
             revokedAt: string | null;
-            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write" | "sessions:attach")[];
+            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write" | "sessions:attach" | "sessions:approve")[];
         };
         TotpEnrollment: {
             otpauthUri: string;
@@ -1097,6 +1150,129 @@ export interface operations {
                 };
             };
             /** @description Session already finished, or its host is unreachable */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    listSessionApprovals: {
+        parameters: {
+            query?: {
+                status?: "pending" | "approved" | "denied" | "expired";
+            };
+            header?: never;
+            path: {
+                sessionId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Approvals */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionApprovalSummary"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Out of scope (sessions:read) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such session */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+        };
+    };
+    resolveSessionApproval: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                sessionId: string;
+                approvalId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResolveApprovalRequest"];
+            };
+        };
+        responses: {
+            /** @description Resolved approval */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionApprovalSummary"];
+                };
+            };
+            /** @description Malformed request */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Out of scope (sessions:approve) */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description No such session or approval */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ProblemDetails"];
+                };
+            };
+            /** @description Approval already resolved */
             409: {
                 headers: {
                     [name: string]: unknown;

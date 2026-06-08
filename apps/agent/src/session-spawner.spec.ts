@@ -6,6 +6,7 @@ import {
   type PtySpawnFn,
   type TerminalSink,
   createRingBuffer,
+  shellQuote,
   tailWithinBytes,
 } from './session-spawner.js';
 
@@ -66,13 +67,24 @@ function fakeSink(): TerminalSink & {
   return sink;
 }
 
+/** Typed view of a PTY-spawn mock's recorded calls (the mock is created arg-less). */
+type SpawnCall = [string, string[], { cwd: string; cols: number; rows: number; env: Record<string, string> }];
+function spawnCalls(spawn: { mock: { calls: unknown[] } }): SpawnCall[] {
+  return spawn.mock.calls as SpawnCall[];
+}
+
 function makeSpawner(spawn: PtySpawnFn, overrides: Record<string, unknown> = {}) {
   return new SessionSpawner({
     workspaceRoot: '/work',
     codingAgentCmd: 'claude',
     skipPermissionsFlag: '--dangerously-skip-permissions',
+    runtimeDir: '/run',
+    hookSocketPath: '/run/hooks.sock',
+    hookBridgeCommand: 'node /agent/hook-bridge.js',
     spawn,
     mkdir: vi.fn(),
+    writeSettings: vi.fn(),
+    randomNonce: () => 'nonce-fixed',
     now: () => new Date('2026-06-07T12:00:00.000Z'),
     ...overrides,
   });
@@ -82,33 +94,53 @@ describe('SessionSpawner (Story 2.2 + node-pty in 2.4)', () => {
   const sessionId = id.session.generate();
   const projectId = id.project.generate();
 
-  it('spawns a NORMAL session under a PTY (no skip flag) in the project workdir', () => {
+  it('spawns a NORMAL session under a PTY with --settings (no skip flag) + injects hook env (Story 2.5)', () => {
     const spawn = vi.fn(() => fakePty(4242).pty);
-    const spawner = makeSpawner(spawn as unknown as PtySpawnFn);
+    const writeSettings = vi.fn();
+    const spawner = makeSpawner(spawn as unknown as PtySpawnFn, { writeSettings });
 
     const result = spawner.spawn({ sessionId, projectId, mode: 'normal' });
 
-    expect(spawn).toHaveBeenCalledWith('claude', [], {
-      cwd: '/work/' + projectId,
-      cols: 80,
-      rows: 24,
+    // The hook config is injected per-session via --settings — NOT --dangerously-skip-permissions.
+    const call = spawnCalls(spawn)[0]!;
+    expect(call[0]).toBe('claude');
+    expect(call[1]).toEqual(['--settings', `/run/${sessionId}/settings.json`]);
+    expect(call[1]).not.toContain('--dangerously-skip-permissions');
+    expect(call[2]).toMatchObject({ cwd: '/work/' + projectId, cols: 80, rows: 24 });
+    // The PTY env carries the bridge callback coordinates (AC2).
+    expect(call[2].env).toMatchObject({
+      DECKHAND_SESSION_ID: sessionId,
+      DECKHAND_HOOK_SOCK: '/run/hooks.sock',
+      DECKHAND_HOOK_NONCE: 'nonce-fixed',
     });
+    // The per-session settings file carries the AR-17 PreToolUse hook.
+    expect(writeSettings).toHaveBeenCalledTimes(1);
+    const [settingsPath, contents] = writeSettings.mock.calls[0]!;
+    expect(settingsPath).toBe(`/run/${sessionId}/settings.json`);
+    const parsed = JSON.parse(contents as string);
+    expect(parsed.hooks.PreToolUse[0].matcher).toBe('Bash|Edit|Write|mcp__.*');
+    expect(parsed.hooks.PreToolUse[0].hooks[0].command).toBe('node /agent/hook-bridge.js');
     expect(() => mcpSpawnSession.result.parse(result)).not.toThrow();
     expect(result).toEqual({ pid: 4242, startedAt: '2026-06-07T12:00:00.000Z' });
     expect(spawner.has(sessionId)).toBe(true);
+    expect(spawner.verifyHookNonce(sessionId, 'nonce-fixed')).toBe(true);
+    expect(spawner.verifyHookNonce(sessionId, 'wrong')).toBe(false);
   });
 
-  it('passes the skip-permissions flag for an UNATTENDED session (FR-5)', () => {
+  it('passes the skip-permissions flag for an UNATTENDED session and injects NO hook (FR-5, unchanged)', () => {
     const spawn = vi.fn(() => fakePty(99).pty);
-    const spawner = makeSpawner(spawn as unknown as PtySpawnFn);
+    const writeSettings = vi.fn();
+    const spawner = makeSpawner(spawn as unknown as PtySpawnFn, { writeSettings });
 
     spawner.spawn({ sessionId, projectId, mode: 'unattended' });
 
-    expect(spawn).toHaveBeenCalledWith('claude', ['--dangerously-skip-permissions'], {
-      cwd: '/work/' + projectId,
-      cols: 80,
-      rows: 24,
-    });
+    const call = spawnCalls(spawn)[0]!;
+    expect(call[0]).toBe('claude');
+    expect(call[1]).toEqual(['--dangerously-skip-permissions']);
+    expect(call[2]).toMatchObject({ cwd: '/work/' + projectId, cols: 80, rows: 24 });
+    // unattended is left exactly as 2.2/2.3: no settings injected, no hook nonce.
+    expect(writeSettings).not.toHaveBeenCalled();
+    expect(spawner.verifyHookNonce(sessionId, 'nonce-fixed')).toBe(false);
   });
 
   it('creates the project working directory before spawning', () => {
@@ -128,6 +160,42 @@ describe('SessionSpawner (Story 2.2 + node-pty in 2.4)', () => {
 
     expect(() => spawner.spawn({ sessionId, projectId, mode: 'normal' })).toThrow(/failed to spawn/i);
     expect(spawner.has(sessionId)).toBe(false);
+  });
+
+  it('maps a settings-write failure to the SAME typed failed-start error (not a raw throw)', () => {
+    const writeSettings = vi.fn(() => {
+      throw new Error('EROFS: read-only file system');
+    });
+    const spawn = vi.fn(() => fakePty(1).pty);
+    const spawner = makeSpawner(spawn as unknown as PtySpawnFn, { writeSettings });
+
+    expect(() => spawner.spawn({ sessionId, projectId, mode: 'normal' })).toThrow(/failed to spawn/i);
+    // The PTY is never launched and nothing is tracked.
+    expect(spawn).not.toHaveBeenCalled();
+    expect(spawner.has(sessionId)).toBe(false);
+  });
+
+  it('reaps the per-session --settings dir when the PTY exits (no stale settings/nonce on disk)', () => {
+    const fake = fakePty(5);
+    const removeSettings = vi.fn();
+    const spawner = makeSpawner(vi.fn(() => fake.pty) as unknown as PtySpawnFn, { removeSettings });
+
+    spawner.spawn({ sessionId, projectId, mode: 'normal' });
+    fake.emitExit(0);
+
+    expect(removeSettings).toHaveBeenCalledTimes(1);
+    expect(removeSettings.mock.calls[0]?.[0]).toBe(`/run/${sessionId}`);
+  });
+
+  it('does NOT reap settings for an unattended session (none were written)', () => {
+    const fake = fakePty(5);
+    const removeSettings = vi.fn();
+    const spawner = makeSpawner(vi.fn(() => fake.pty) as unknown as PtySpawnFn, { removeSettings });
+
+    spawner.spawn({ sessionId, projectId, mode: 'unattended' });
+    fake.emitExit(0);
+
+    expect(removeSettings).not.toHaveBeenCalled();
   });
 
   it('rejects a duplicate sessionId (the CP should never reissue)', () => {
@@ -317,6 +385,22 @@ describe('SessionSpawner (Story 2.2 + node-pty in 2.4)', () => {
       expect(tailWithinBytes('hello', 100)).toBe('hello'); // under cap, untouched
       expect(tailWithinBytes('😀😀', 5)).toBe('😀'); // each emoji is 4 bytes; keep one whole
       expect(tailWithinBytes('😀😀', 5).includes('�')).toBe(false);
+    });
+  });
+
+  describe('shellQuote (Story 2.5 review — hook command robustness)', () => {
+    it('leaves a plain path untouched', () => {
+      expect(shellQuote('/usr/bin/node')).toBe('/usr/bin/node');
+    });
+
+    it('double-quotes a path containing spaces so it is one argv token', () => {
+      expect(shellQuote('/opt/My Agent/node')).toBe('"/opt/My Agent/node"');
+    });
+
+    it('escapes shell metacharacters inside the quotes (no injection)', () => {
+      expect(shellQuote('/o/$(rm -rf ~)/n')).toBe('"/o/\\$(rm -rf ~)/n"');
+      expect(shellQuote('/a/`whoami`/b')).toBe('"/a/\\`whoami\\`/b"');
+      expect(shellQuote('/a/"x"/b')).toBe('"/a/\\"x\\"/b"');
     });
   });
 });

@@ -34,8 +34,9 @@ export const ATTACHABLE = new Set<SessionStatus>(['running', 'blocked']);
 /**
  * Session tile (UX-DR5). Header (host / project / mode) in mono, a live state
  * pill, and — for a `blocked` session — the loud amber treatment: amber edge +
- * pill, the blocking prompt inline, and a jump-to-resolve link to the Decisions
- * surface (AC5). Terminate is a destructive confirm (AC4).
+ * pill, the blocking reason inline, and a jump-to-resolve link to the session's
+ * TERMINAL, where the inline hook-gate prompt lives (Story 2.5 / UX-DR6 — NOT the
+ * v2 Decisions queue). Terminate is a destructive confirm (AC4).
  */
 export function SessionTile({ session }: { session: SessionSummary }): React.JSX.Element {
   const status = session.status;
@@ -71,7 +72,9 @@ export function SessionTile({ session }: { session: SessionSummary }): React.JSX
         <div className="flex items-center gap-2" aria-live="polite">
           {blocked ? (
             <Button asChild variant="outline" size="sm">
-              <Link to="/decisions">Resolve</Link>
+              <Link to="/sessions/$sessionId" params={{ sessionId: session.id }}>
+                Resolve
+              </Link>
             </Button>
           ) : null}
           {ATTACHABLE.has(status) ? (

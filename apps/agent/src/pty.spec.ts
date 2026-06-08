@@ -63,8 +63,12 @@ function makeSpawner() {
     workspaceRoot: '/work',
     codingAgentCmd: 'claude',
     skipPermissionsFlag: '--dangerously-skip-permissions',
+    runtimeDir: '/run',
+    hookSocketPath: '/run/hooks.sock',
+    hookBridgeCommand: 'node /agent/hook-bridge.js',
     spawn: vi.fn(() => fakePtyHolder.pty) as unknown as PtySpawnFn,
     mkdir: vi.fn(),
+    writeSettings: vi.fn(),
     now: () => new Date('2026-06-07T12:00:00.000Z'),
   });
 }

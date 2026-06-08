@@ -216,6 +216,11 @@ describe('AgentsService (Story 2.1)', () => {
       '../terminal/terminal-relay.service.ts',
       '../terminal/browser-terminal.gateway.ts',
       '../terminal/agent-terminal.gateway.ts',
+      // Story 2.5: the co-pilot module brokers typed MCP approval calls + REST +
+      // WS only — it must spawn no process and run no command (the AGENT spawns).
+      '../co-pilot/approvals.service.ts',
+      '../co-pilot/approval-await.coordinator.ts',
+      '../co-pilot/co-pilot.controller.ts',
     ];
     for (const file of files) {
       const source = readFileSync(join(here, file), 'utf8');

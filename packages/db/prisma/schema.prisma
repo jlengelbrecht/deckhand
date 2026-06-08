@@ -32,6 +32,8 @@ model Operator {
   hosts               Host[]
   projects            Project[]
   codingSessions      Session[]
+  sessionApprovals    SessionApproval[]
+  allowRules          AllowRule[]
 
   @@map("operators")
 }
@@ -181,6 +183,7 @@ model Project {
   operator     Operator      @relation(fields: [operatorId], references: [id], onDelete: Cascade)
   projectHosts ProjectHost[]
   sessions     Session[]
+  allowRules   AllowRule[]
 
   @@unique([operatorId, name])
   @@index([operatorId], map: "idx_projects_operator_id")
@@ -219,28 +222,88 @@ model ProjectHost {
 /// transition fans out a `session.status.changed` WS event. `status` stays a
 /// plain string column (the Zod enum in @deckhand/contracts is the SSOT).
 model Session {
-  id         String    @id
-  operatorId String    @map("operator_id")
-  hostId     String    @map("host_id")
-  projectId  String    @map("project_id")
-  mode       String
-  status     String    @default("spawning")
-  agentPid   Int?      @map("agent_pid")
-  startedAt  DateTime? @map("started_at")
-  endedAt    DateTime? @map("ended_at")
-  createdAt  DateTime  @default(now()) @map("created_at")
-  updatedAt  DateTime  @updatedAt @map("updated_at")
+  id            String    @id
+  operatorId    String    @map("operator_id")
+  hostId        String    @map("host_id")
+  projectId     String    @map("project_id")
+  mode          String
+  status        String    @default("spawning")
+  agentPid      Int?      @map("agent_pid")
+  startedAt     DateTime? @map("started_at")
+  endedAt       DateTime? @map("ended_at")
+  // The inline prompt shown while a session is `blocked` on a hook-gate approval
+  // (Story 2.5, AC4 / UX-DR6). Null whenever the session is not awaiting one.
+  blockedReason String?   @map("blocked_reason")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
 
-  operator Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+  operator  Operator          @relation(fields: [operatorId], references: [id], onDelete: Cascade)
   // A host with live sessions is protected from deletion (mirrors ProjectHost's
   // Restrict); deleting a project cascades its sessions away.
-  host     Host     @relation(fields: [hostId], references: [id], onDelete: Restrict)
-  project  Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  host      Host              @relation(fields: [hostId], references: [id], onDelete: Restrict)
+  project   Project           @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  approvals SessionApproval[]
 
   @@index([operatorId], map: "idx_sessions_operator_id")
   @@index([projectId], map: "idx_sessions_project_id")
   @@index([hostId], map: "idx_sessions_host_id")
   @@map("sessions")
+}
+
+/// A co-pilot hook-gate approval (FR-13 / AR-17; Story 2.5). When the session's
+/// Coding-Agent fires a `PreToolUse` hook for a gated tool call and no
+/// always-allow rule matches, the Control Plane persists this row (`pending`),
+/// blocks the session, and prompts the operator inline (UX-DR6). The operator's
+/// approve/deny — or a fail-closed expiry — flips `status` and sets `scope`/
+/// `reason`/`resolved_at`. MUTABLE (one transition pending → resolved). The
+/// immutable record of the decision lives in `audit_log_entries` (NFR-4).
+/// `rule_signature` is the canonical match key; on an always-approve it seeds an
+/// `always_allow_rules` row. `status`/`scope` stay plain TEXT (the Zod enums in
+/// @deckhand/contracts are the SSOT).
+model SessionApproval {
+  id            String    @id
+  sessionId     String    @map("session_id")
+  operatorId    String    @map("operator_id")
+  toolName      String    @map("tool_name")
+  toolSummary   String    @map("tool_summary")
+  ruleSignature String    @map("rule_signature")
+  status        String    @default("pending")
+  scope         String?
+  reason        String?
+  requestedAt   DateTime  @default(now()) @map("requested_at")
+  resolvedAt    DateTime? @map("resolved_at")
+  createdAt     DateTime  @default(now()) @map("created_at")
+  updatedAt     DateTime  @updatedAt @map("updated_at")
+
+  session  Session  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  operator Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId], map: "idx_session_approvals_session_id")
+  @@index([sessionId, status], map: "idx_session_approvals_session_id_status")
+  @@index([operatorId], map: "idx_session_approvals_operator_id")
+  @@map("session_approvals")
+}
+
+/// An always-allow rule (FR-13; Story 2.5, AC3). Recorded when the operator picks
+/// "always allow this" on a gated call; matching future calls auto-approve
+/// without re-prompting. Keyed (and deduped) by
+/// (operator, project, tool, rule_signature) — exact-signature match in v1.
+/// MUTABLE/deletable (a future story exposes a revoke UI). Cascades when its
+/// project is deleted.
+model AllowRule {
+  id            String   @id
+  operatorId    String   @map("operator_id")
+  projectId     String   @map("project_id")
+  toolName      String   @map("tool_name")
+  ruleSignature String   @map("rule_signature")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  project  Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  operator Operator @relation(fields: [operatorId], references: [id], onDelete: Cascade)
+
+  @@unique([operatorId, projectId, toolName, ruleSignature], map: "uq_always_allow_rules_key")
+  @@index([operatorId, projectId], map: "idx_always_allow_rules_operator_project")
+  @@map("always_allow_rules")
 }
 
 /// Append-only audit trail (NFR-4). Insert-only: no update/delete path at the DB layer.

@@ -3,8 +3,10 @@ import { id } from '../ids.js';
 import {
   MCP_TOOLS,
   MCP_TOOL_CONTRACTS,
+  mcpAwaitApproval,
   mcpListSessions,
   mcpReportHealth,
+  mcpResolveApproval,
   mcpSpawnSession,
   mcpTerminateSession,
 } from './index.js';
@@ -17,6 +19,8 @@ describe('MCP tool contracts (Story 2.1)', () => {
     expect(MCP_TOOLS).toContain('listSessions');
     expect(MCP_TOOLS).toContain('runGate');
     expect(MCP_TOOLS).toContain('openTerminalStream');
+    expect(MCP_TOOLS).toContain('awaitApproval');
+    expect(MCP_TOOLS).toContain('resolveApproval');
     // Every listed tool has a contract, and no contract escapes the list (AC5:
     // the tool vocabulary IS the complete capability surface).
     expect(Object.keys(MCP_TOOL_CONTRACTS).sort()).toEqual([...MCP_TOOLS].sort());
@@ -149,6 +153,55 @@ describe('MCP tool contracts (Story 2.1)', () => {
       expect(
         mcpListSessions.result.safeParse({ sessionIds: [id.host.generate()] }).success,
       ).toBe(false);
+    });
+  });
+
+  describe('awaitApproval — hook-gate long-poll (Story 2.5)', () => {
+    it('takes a positive, bounded timeoutMs', () => {
+      expect(mcpAwaitApproval.args.parse({ timeoutMs: 60_000 }).timeoutMs).toBe(60_000);
+      expect(mcpAwaitApproval.args.safeParse({ timeoutMs: 0 }).success).toBe(false);
+      expect(mcpAwaitApproval.args.safeParse({ timeoutMs: -1 }).success).toBe(false);
+      expect(mcpAwaitApproval.args.safeParse({ timeoutMs: 120_001 }).success).toBe(false);
+    });
+
+    it('returns a pending approval or null', () => {
+      const approval = {
+        approvalId: id.approval.generate(),
+        sessionId: id.session.generate(),
+        toolName: 'Bash',
+        toolSummary: 'Bash: `npm test`',
+        ruleSignature: 'npm test',
+        requestedAt: '2026-06-08T12:00:00.000Z',
+      };
+      expect(mcpAwaitApproval.result.parse({ approval }).approval).toEqual(approval);
+      expect(mcpAwaitApproval.result.parse({ approval: null }).approval).toBeNull();
+    });
+
+    it('rejects a pending approval whose id is not an apr_ ULID', () => {
+      const approval = {
+        approvalId: id.session.generate(),
+        sessionId: id.session.generate(),
+        toolName: 'Bash',
+        toolSummary: 'x',
+        ruleSignature: 'x',
+        requestedAt: '2026-06-08T12:00:00.000Z',
+      };
+      expect(mcpAwaitApproval.result.safeParse({ approval }).success).toBe(false);
+    });
+  });
+
+  describe('resolveApproval — decision delivery (Story 2.5)', () => {
+    it('takes an apr_ id + approve/deny + optional reason', () => {
+      const base = { approvalId: id.approval.generate(), decision: 'approve' as const };
+      expect(mcpResolveApproval.args.parse(base).decision).toBe('approve');
+      expect(mcpResolveApproval.args.parse({ ...base, decision: 'deny', reason: 'nope' }).reason).toBe('nope');
+      expect(mcpResolveApproval.args.safeParse({ ...base, decision: 'maybe' }).success).toBe(false);
+      expect(mcpResolveApproval.args.safeParse({ approvalId: id.session.generate(), decision: 'approve' }).success).toBe(false);
+    });
+
+    it('result reports whether the decision applied (idempotent)', () => {
+      expect(mcpResolveApproval.result.parse({ applied: true }).applied).toBe(true);
+      expect(mcpResolveApproval.result.parse({ applied: false }).applied).toBe(false);
     });
   });
 });

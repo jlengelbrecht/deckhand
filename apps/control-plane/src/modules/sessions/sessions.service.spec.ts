@@ -27,6 +27,7 @@ interface SessionRow {
   agentPid: number | null;
   startedAt: Date | null;
   endedAt: Date | null;
+  blockedReason: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -48,6 +49,7 @@ function fakePrisma(seed: Partial<SessionRow>[] = []): {
     agentPid: s.agentPid ?? null,
     startedAt: s.startedAt ?? null,
     endedAt: s.endedAt ?? null,
+    blockedReason: s.blockedReason ?? null,
     createdAt: now(),
     updatedAt: now(),
   }));
@@ -57,15 +59,18 @@ function fakePrisma(seed: Partial<SessionRow>[] = []): {
     operatorId?: string;
     projectId?: string;
     hostId?: string;
-    status?: { in?: string[]; notIn?: string[] };
+    status?: string | { in?: string[]; notIn?: string[] };
   };
   const matches = (r: SessionRow, where: Where): boolean => {
     if (where.id !== undefined && r.id !== where.id) return false;
     if (where.operatorId !== undefined && r.operatorId !== where.operatorId) return false;
     if (where.projectId !== undefined && r.projectId !== where.projectId) return false;
     if (where.hostId !== undefined && r.hostId !== where.hostId) return false;
-    if (where.status?.in !== undefined && !where.status.in.includes(r.status)) return false;
-    if (where.status?.notIn !== undefined && where.status.notIn.includes(r.status)) return false;
+    if (typeof where.status === 'string' && r.status !== where.status) return false;
+    if (typeof where.status === 'object' && where.status.in !== undefined && !where.status.in.includes(r.status))
+      return false;
+    if (typeof where.status === 'object' && where.status.notIn !== undefined && where.status.notIn.includes(r.status))
+      return false;
     return true;
   };
 
@@ -600,5 +605,61 @@ describe('SessionsService list/get/terminate/reconcile (Story 2.3)', () => {
     expect(prisma.sessions[0]?.status).toBe('spawning');
     expect(prisma.sessions[0]?.endedAt).toBeNull();
     expect(realtime.events).toHaveLength(0);
+  });
+
+  // ---- Story 2.5 hook-gate block/clear + context --------------------------
+  describe('setBlocked / clearBlocked / findApprovalContext (Story 2.5)', () => {
+    it('setBlocked flips a running session to blocked with a reason + emits', async () => {
+      const sid = id.session.generate();
+      const { svc, prisma, realtime } = make([{ id: sid, operatorId: OP, hostId, status: 'running' }]);
+
+      const applied = await svc.setBlocked(sid, 'Awaiting approval: Bash: `npm test`');
+
+      expect(applied).toBe(true);
+      expect(prisma.sessions[0]).toMatchObject({ status: 'blocked', blockedReason: 'Awaiting approval: Bash: `npm test`' });
+      expect(realtime.events).toEqual([
+        { type: 'session.status.changed', data: expect.objectContaining({ sessionId: sid, status: 'blocked' }) },
+      ]);
+    });
+
+    it('setBlocked is a no-op on a non-running session (terminate race guard)', async () => {
+      const sid = id.session.generate();
+      const { svc, prisma, realtime } = make([{ id: sid, operatorId: OP, hostId, status: 'terminated' }]);
+      expect(await svc.setBlocked(sid, 'x')).toBe(false);
+      expect(prisma.sessions[0]?.status).toBe('terminated');
+      expect(realtime.events).toHaveLength(0);
+    });
+
+    it('clearBlocked returns a blocked session to running + clears the reason + emits', async () => {
+      const sid = id.session.generate();
+      const { svc, prisma, realtime } = make([
+        { id: sid, operatorId: OP, hostId, status: 'blocked', blockedReason: 'Awaiting approval: x' },
+      ]);
+
+      await svc.clearBlocked(sid);
+
+      expect(prisma.sessions[0]).toMatchObject({ status: 'running', blockedReason: null });
+      expect(realtime.events).toEqual([
+        { type: 'session.status.changed', data: expect.objectContaining({ sessionId: sid, status: 'running' }) },
+      ]);
+    });
+
+    it('surfaces blockedReason in the summary (now a real column)', async () => {
+      const sid = id.session.generate();
+      const { svc } = make([
+        { id: sid, operatorId: OP, hostId, status: 'blocked', blockedReason: 'Awaiting approval: y' },
+      ]);
+      const summary = await svc.get(OP, sid);
+      expect(summary.status).toBe('blocked');
+      expect(summary.blockedReason).toBe('Awaiting approval: y');
+    });
+
+    it('findApprovalContext resolves owner/project/host for any id (not operator-scoped)', async () => {
+      const sid = id.session.generate();
+      const { svc } = make([{ id: sid, operatorId: OP, hostId, projectId, status: 'running' }]);
+      const ctx = await svc.findApprovalContext(sid);
+      expect(ctx).toEqual({ operatorId: OP, hostId, projectId, status: 'running' });
+      expect(await svc.findApprovalContext(id.session.generate())).toBeNull();
+    });
   });
 });

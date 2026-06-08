@@ -3,6 +3,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import { cn } from '@/lib/utils';
+import { SessionApprovalGate } from '@/features/co-pilot/approval-prompt';
 import {
   TerminalSocket,
   type TerminalSocketLike,
@@ -161,6 +162,9 @@ export function TerminalPane({
       <div aria-live="polite" className="sr-only">
         {announce}
       </div>
+      {/* Inline hook-gate approve/deny prompt (FR-13 / AR-17; Story 2.5, UX-DR6) —
+          renders only while a gated tool call is awaiting the operator. */}
+      <SessionApprovalGate sessionId={sessionId} />
       {status === 'reconnecting' ? (
         <p className="text-awaiting text-xs" role="status">
           Reconnecting…

@@ -1,5 +1,25 @@
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { computeBackoff, createLogger, nextAttempt, redactSecrets, runAgent } from './main.js';
+
+let sockSeq = 0;
+const tmpRuntime = (): {
+  runtimeDir: string;
+  hookSocketPath: string;
+  hookBridgeCommand: string;
+  approvalNoConsumerMs: number;
+  approvalClaimTimeoutMs: number;
+} => {
+  const runtimeDir = join(tmpdir(), `deckhand-hooks-${process.pid}-${sockSeq++}`);
+  return {
+    runtimeDir,
+    hookSocketPath: join(runtimeDir, 'hooks.sock'),
+    hookBridgeCommand: 'node bridge.js',
+    approvalNoConsumerMs: 10_000,
+    approvalClaimTimeoutMs: 300_000,
+  };
+};
 
 describe('computeBackoff (NFR-5 reconnect schedule)', () => {
   it('grows exponentially and is capped at 30s', () => {
@@ -51,6 +71,7 @@ describe('runAgent (reconnect loop, NFR-5)', () => {
         workspaceRoot: '/tmp/deckhand-workspaces',
         codingAgentCmd: 'claude',
         skipPermissionsFlag: '--dangerously-skip-permissions',
+        ...tmpRuntime(),
       },
       { once: true, write: (l) => lines.push(l) },
     );

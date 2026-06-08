@@ -154,4 +154,32 @@ describe('Prisma schema contract', () => {
     expect(hostBlock).not.toMatch(/@@map\("sessions"\)/);
     expect(projectBlock).not.toMatch(/@@map\("sessions"\)/);
   });
+
+  // --- Story 2.5 co-pilot hook-gate approvals (FR-13 / AR-17) -------------
+  it('adds the blocked_reason column the hook-gate finally drives', () => {
+    const sessionBlock = schema.match(/model Session\s*{[\s\S]*?@@map\("sessions"\)\s*}/)?.[0] ?? '';
+    expect(sessionBlock).toMatch(/blockedReason\s+String\?\s*@map\("blocked_reason"\)/);
+  });
+
+  it('declares the mutable session_approvals working table (not append-only)', () => {
+    expect(schema).toMatch(/model SessionApproval\s*{/);
+    const block = schema.match(/model SessionApproval\s*{[\s\S]*?@@map\("session_approvals"\)\s*}/)?.[0] ?? '';
+    expect(block).toMatch(/@@map\("session_approvals"\)/);
+    expect(block).toMatch(/ruleSignature\s+String\s+@map\("rule_signature"\)/);
+    expect(block).toMatch(/status\s+String\s+@default\("pending"\)/);
+    // Mutable (one transition) → carries an updatedAt, unlike the audit tables.
+    expect(block).toMatch(/@updatedAt/);
+    // Cascades when its session is deleted, and on its operator (referential
+    // integrity on operator_id — matches every other operator-owning table).
+    expect(block).toMatch(/session\s+Session\s+@relation[\s\S]*onDelete:\s*Cascade/);
+    expect(block).toMatch(/operator\s+Operator\s+@relation[\s\S]*onDelete:\s*Cascade/);
+  });
+
+  it('declares the always_allow_rules table deduped by its match key', () => {
+    expect(schema).toMatch(/model AllowRule\s*{/);
+    const block = schema.match(/model AllowRule\s*{[\s\S]*?@@map\("always_allow_rules"\)\s*}/)?.[0] ?? '';
+    expect(block).toMatch(/@@unique\(\[operatorId, projectId, toolName, ruleSignature\]/);
+    expect(block).toMatch(/project\s+Project\s+@relation[\s\S]*onDelete:\s*Cascade/);
+    expect(block).toMatch(/operator\s+Operator\s+@relation[\s\S]*onDelete:\s*Cascade/);
+  });
 });

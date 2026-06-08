@@ -12,12 +12,15 @@ import {
   AGENT_VERSION,
   buildAgentMcpServer,
   buildHealthReport,
+  runAwaitApproval,
   runListSessions,
   runOpenTerminalStream,
+  runResolveApproval,
   runSpawnSession,
   runTerminateSession,
 } from './mcp-server.js';
 import { SessionSpawner, type KillFn, type PtySpawnFn } from './session-spawner.js';
+import { ApprovalServer } from './hooks/approval-server.js';
 import type { TerminalSocket, TerminalTransportDeps } from './pty.js';
 
 /** A minimal fake `IPty` for the spawner — only what these handlers exercise. */
@@ -62,8 +65,12 @@ describe('agent MCP server (Story 2.1)', () => {
       workspaceRoot: '/work',
       codingAgentCmd: 'claude',
       skipPermissionsFlag: '--dangerously-skip-permissions',
+      runtimeDir: '/run',
+      hookSocketPath: '/run/hooks.sock',
+      hookBridgeCommand: 'node /agent/hook-bridge.js',
       spawn: vi.fn(() => fakePty()) as unknown as PtySpawnFn,
       mkdir: vi.fn(),
+      writeSettings: vi.fn(),
       now: () => new Date('2026-06-07T12:00:00.000Z'),
       ...overrides,
     });
@@ -177,6 +184,51 @@ describe('agent MCP server (Story 2.1)', () => {
       const out = runOpenTerminalStream(spawner, undefined, { sessionId: id.session.generate() });
       expect(out.isError).toBe(true);
       expect(out.content[0]?.text).toMatch(/not configured/);
+    });
+  });
+
+  describe('awaitApproval / resolveApproval (Story 2.5)', () => {
+    const makeApprovals = () => new ApprovalServer({ verifySession: () => true, noConsumerMs: 60_000 });
+
+    it('awaitApproval returns the next pending and resolveApproval settles it', async () => {
+      const approvals = makeApprovals();
+      const sessionId = id.session.generate();
+      const decision = approvals.requestApproval({
+        deckhandSessionId: sessionId,
+        nonce: 'n',
+        toolName: 'Bash',
+        toolInput: { command: 'npm test' },
+      });
+
+      const awaited = await runAwaitApproval(approvals, { timeoutMs: 1_000 });
+      expect('isError' in awaited).toBe(false);
+      const approval = awaited.structuredContent!.approval!;
+      expect(approval.toolName).toBe('Bash');
+      expect(approval.toolSummary).toBe('Bash: `npm test`');
+
+      const resolved = runResolveApproval(approvals, { approvalId: approval.approvalId, decision: 'approve' });
+      expect(resolved.structuredContent).toEqual({ applied: true });
+      await expect(decision).resolves.toEqual({ decision: 'approve', reason: undefined });
+    });
+
+    it('awaitApproval returns { approval: null } on timeout', async () => {
+      const approvals = makeApprovals();
+      const out = await runAwaitApproval(approvals, { timeoutMs: 1 });
+      expect(out.structuredContent).toEqual({ approval: null });
+    });
+
+    it('resolveApproval is idempotent for an unknown id', () => {
+      const approvals = makeApprovals();
+      expect(runResolveApproval(approvals, { approvalId: id.approval.generate(), decision: 'deny' }).structuredContent).toEqual({
+        applied: false,
+      });
+    });
+
+    it('both error cleanly when no approval server is configured', async () => {
+      const a = await runAwaitApproval(undefined, { timeoutMs: 1 });
+      expect(a.isError).toBe(true);
+      const r = runResolveApproval(undefined, { approvalId: id.approval.generate(), decision: 'approve' });
+      expect(r.isError).toBe(true);
     });
   });
 });

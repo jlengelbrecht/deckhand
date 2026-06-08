@@ -1,8 +1,10 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import {
+  mcpAwaitApproval,
   mcpListSessions,
   mcpOpenTerminalStream,
+  mcpResolveApproval,
   mcpSpawnSession,
   mcpTerminateSession,
 } from '@deckhand/contracts';
@@ -16,11 +18,18 @@ const TERMINATE_TIMEOUT_MS = 10_000;
 const LIST_TIMEOUT_MS = 10_000;
 /** Opening a terminal stream is a quick signal — the Agent dials back async. */
 const OPEN_STREAM_TIMEOUT_MS = 10_000;
+/** `awaitApproval` is a long-poll — its wrapper timeout must EXCEED the tool's own
+ * `timeoutMs`; this grace covers the round-trip after the Agent's poll elapses. */
+const AWAIT_GRACE_MS = 5_000;
+/** Delivering a decision is a quick round-trip. */
+const RESOLVE_TIMEOUT_MS = 10_000;
 
 export type SpawnSessionArgs = z.infer<typeof mcpSpawnSession.args>;
 export type SpawnSessionResult = z.infer<typeof mcpSpawnSession.result>;
 export type TerminateSessionResult = z.infer<typeof mcpTerminateSession.result>;
 export type OpenTerminalStreamResult = z.infer<typeof mcpOpenTerminalStream.result>;
+export type AwaitApprovalResult = z.infer<typeof mcpAwaitApproval.result>;
+export type ResolveApprovalResult = z.infer<typeof mcpResolveApproval.result>;
 
 /** A live, registered Agent connection (the MCP client over its outbound socket). */
 export interface AgentConnection {
@@ -82,6 +91,11 @@ export class AgentConnectionRegistry {
   /** The live connection for a host, or `undefined` when none is connected. */
   get(hostId: string): AgentConnection | undefined {
     return this.connections.get(hostId);
+  }
+
+  /** The host ids with a live Agent connection (drives the co-pilot await-loop; Story 2.5). */
+  connectedHostIds(): string[] {
+    return [...this.connections.keys()];
   }
 
   /**
@@ -184,5 +198,65 @@ export class AgentConnectionRegistry {
       throw new AgentCommandError(detail);
     }
     return mcpOpenTerminalStream.result.parse(result.structuredContent);
+  }
+
+  /**
+   * Long-poll a host's Agent for the next pending hook-gate approval (FR-13 /
+   * AR-17; Story 2.5). The Control Plane keeps ONE outstanding per connected host
+   * and re-issues on return — the concrete callback mechanism, kept on the MCP
+   * edge with the CP as client (no role inversion). The wrapper timeout is the
+   * tool's own `timeoutMs` PLUS a grace, since this is intentionally slow.
+   * Throws {@link NoLiveAgentError} when no Agent is connected (the caller stops
+   * that host's loop and restarts it on reconnect).
+   */
+  async awaitApproval(hostId: string, timeoutMs: number): Promise<AwaitApprovalResult> {
+    const conn = this.connections.get(hostId);
+    if (!conn) {
+      throw new NoLiveAgentError(hostId);
+    }
+    const result = (await withTimeout(
+      conn.client.callTool({ name: mcpAwaitApproval.name, arguments: { timeoutMs } }),
+      timeoutMs + AWAIT_GRACE_MS,
+      'awaitApproval timed out',
+    )) as { isError?: boolean; structuredContent?: unknown; content?: { text?: string }[] };
+
+    if (result.isError) {
+      const detail = result.content?.[0]?.text ?? 'agent reported an error';
+      throw new AgentCommandError(detail);
+    }
+    return mcpAwaitApproval.result.parse(result.structuredContent);
+  }
+
+  /**
+   * Deliver an operator's decision for a pending hook-gate (FR-13 / AR-17; Story
+   * 2.5) so the Agent unblocks the waiting hook-bridge. Idempotent at the Agent —
+   * an unknown/already-resolved id returns `{ applied: false }`. Throws
+   * {@link NoLiveAgentError} when no Agent is connected and {@link AgentCommandError}
+   * on an agent-reported failure.
+   */
+  async resolveApproval(
+    hostId: string,
+    approvalId: string,
+    decision: 'approve' | 'deny',
+    reason?: string,
+  ): Promise<ResolveApprovalResult> {
+    const conn = this.connections.get(hostId);
+    if (!conn) {
+      throw new NoLiveAgentError(hostId);
+    }
+    const result = (await withTimeout(
+      conn.client.callTool({
+        name: mcpResolveApproval.name,
+        arguments: { approvalId, decision, ...(reason !== undefined ? { reason } : {}) },
+      }),
+      RESOLVE_TIMEOUT_MS,
+      'resolveApproval timed out',
+    )) as { isError?: boolean; structuredContent?: unknown; content?: { text?: string }[] };
+
+    if (result.isError) {
+      const detail = result.content?.[0]?.text ?? 'agent reported an error';
+      throw new AgentCommandError(detail);
+    }
+    return mcpResolveApproval.result.parse(result.structuredContent);
   }
 }

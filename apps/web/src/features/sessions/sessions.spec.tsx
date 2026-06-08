@@ -58,7 +58,12 @@ describe('SessionTile (UX-DR5)', () => {
     const { container } = await renderWithRouter(<SessionTile session={session} />);
     expect(screen.getByText('Awaiting you')).toBeInTheDocument();
     expect(screen.getByText('Approve `rm -rf build/`?')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Resolve' })).toBeInTheDocument();
+    // Resolve jumps to the session's TERMINAL (where the inline prompt lives,
+    // UX-DR6), NOT the v2 Decisions queue (Story 2.5 / Critical Signal #3).
+    expect(screen.getByRole('link', { name: 'Resolve' })).toHaveAttribute(
+      'href',
+      '/sessions/ses_01JABCDEFGHJKMNPQRSTVWXYZ0',
+    );
     expect(container.querySelector('.border-l-awaiting')).not.toBeNull();
   });
 

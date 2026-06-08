@@ -2,8 +2,10 @@ import { describe, expect, it, vi } from 'vitest';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import {
   id,
+  mcpAwaitApproval,
   mcpListSessions,
   mcpOpenTerminalStream,
+  mcpResolveApproval,
   mcpSpawnSession,
   mcpTerminateSession,
 } from '@deckhand/contracts';
@@ -157,6 +159,73 @@ describe('AgentConnectionRegistry (Story 2.2)', () => {
       reg.register(hostId, { client: fakeClient(callTool), agentId: 'agt_1', operatorId: 'op_1' });
 
       await expect(reg.openTerminalStream(hostId, sessionId)).rejects.toBeInstanceOf(AgentCommandError);
+    });
+  });
+
+  describe('connectedHostIds + approvals (Story 2.5)', () => {
+    it('connectedHostIds lists hosts with a live connection', () => {
+      const reg = new AgentConnectionRegistry();
+      const a = id.host.generate();
+      const b = id.host.generate();
+      reg.register(a, { client: fakeClient(() => Promise.resolve({})), agentId: 'agt_a', operatorId: 'op_1' });
+      reg.register(b, { client: fakeClient(() => Promise.resolve({})), agentId: 'agt_b', operatorId: 'op_1' });
+      expect(reg.connectedHostIds().sort()).toEqual([a, b].sort());
+    });
+
+    it('awaitApproval long-polls and parses { approval } (uses a timeout above timeoutMs)', async () => {
+      const approval = {
+        approvalId: id.approval.generate(),
+        sessionId,
+        toolName: 'Bash',
+        toolSummary: 'Bash: `ls`',
+        ruleSignature: 'ls',
+        requestedAt: '2026-06-08T12:00:00.000Z',
+      };
+      const callTool = vi.fn(() => Promise.resolve({ structuredContent: { approval } }));
+      const reg = new AgentConnectionRegistry();
+      reg.register(hostId, { client: fakeClient(callTool), agentId: 'agt_1', operatorId: 'op_1' });
+
+      const out = await reg.awaitApproval(hostId, 60_000);
+      expect(callTool).toHaveBeenCalledWith({ name: mcpAwaitApproval.name, arguments: { timeoutMs: 60_000 } });
+      expect(out.approval?.approvalId).toBe(approval.approvalId);
+    });
+
+    it('awaitApproval parses a null approval (poll timeout)', async () => {
+      const callTool = vi.fn(() => Promise.resolve({ structuredContent: { approval: null } }));
+      const reg = new AgentConnectionRegistry();
+      reg.register(hostId, { client: fakeClient(callTool), agentId: 'agt_1', operatorId: 'op_1' });
+      expect((await reg.awaitApproval(hostId, 1_000)).approval).toBeNull();
+    });
+
+    it('awaitApproval throws NoLiveAgentError when no Agent is connected', async () => {
+      const reg = new AgentConnectionRegistry();
+      await expect(reg.awaitApproval(hostId, 1_000)).rejects.toBeInstanceOf(NoLiveAgentError);
+    });
+
+    it('resolveApproval delivers the decision (+reason) and parses { applied }', async () => {
+      const approvalId = id.approval.generate();
+      const callTool = vi.fn(() => Promise.resolve({ structuredContent: { applied: true } }));
+      const reg = new AgentConnectionRegistry();
+      reg.register(hostId, { client: fakeClient(callTool), agentId: 'agt_1', operatorId: 'op_1' });
+
+      const out = await reg.resolveApproval(hostId, approvalId, 'deny', 'expired');
+      expect(callTool).toHaveBeenCalledWith({
+        name: mcpResolveApproval.name,
+        arguments: { approvalId, decision: 'deny', reason: 'expired' },
+      });
+      expect(out).toEqual({ applied: true });
+    });
+
+    it('resolveApproval omits an undefined reason and throws on isError', async () => {
+      const approvalId = id.approval.generate();
+      const callTool = vi.fn(() => Promise.resolve({ structuredContent: { applied: true } }));
+      const reg = new AgentConnectionRegistry();
+      reg.register(hostId, { client: fakeClient(callTool), agentId: 'agt_1', operatorId: 'op_1' });
+      await reg.resolveApproval(hostId, approvalId, 'approve');
+      expect(callTool).toHaveBeenCalledWith({
+        name: mcpResolveApproval.name,
+        arguments: { approvalId, decision: 'approve' },
+      });
     });
   });
 });

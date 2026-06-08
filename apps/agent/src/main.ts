@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import WebSocket from 'ws';
 import { type AgentEnv, loadEnvOrExit } from './config/env.js';
 import { AGENT_VERSION, buildAgentMcpServer } from './mcp-server.js';
+import { ApprovalServer } from './hooks/approval-server.js';
 import { SessionSpawner } from './session-spawner.js';
 import { WsTunnelTransport } from './transport/ws-tunnel-transport.js';
 
@@ -102,6 +103,7 @@ function connectOnce(
   env: AgentEnv,
   token: string,
   spawner: SessionSpawner,
+  approvals: ApprovalServer,
   logger: AgentLogger,
 ): Promise<boolean> {
   return new Promise<boolean>((resolve, reject) => {
@@ -128,6 +130,7 @@ function connectOnce(
         agentVersion: AGENT_VERSION,
         spawner,
         terminal: { terminalWsUrl: env.controlPlaneTerminalWsUrl, token },
+        approvals,
       });
       server.connect(new WsTunnelTransport(socket)).then(
         () => {
@@ -171,14 +174,42 @@ export async function runAgent(env: AgentEnv, opts: RunOptions = {}): Promise<vo
   const readToken = opts.readToken ?? (() => env.agentToken);
   let attempt = 0;
 
-  // Built ONCE at process scope (Story 2.4): the tracked PTY sessions + their
-  // scrollback survive an Agent↔CP socket reconnect, so a reattach shows the
-  // live buffer (AC2) and a reconnect never orphans a running session.
+  // Built ONCE at process scope (Story 2.4/2.5): the tracked PTY sessions + their
+  // scrollback AND the hook-gate approval registry survive an Agent↔CP socket
+  // reconnect, so a reattach shows the live buffer (AC2) and a gate pending across
+  // a blip still resolves once the CP re-issues its `awaitApproval` long-poll.
   const spawner = new SessionSpawner({
     workspaceRoot: env.workspaceRoot,
     codingAgentCmd: env.codingAgentCmd,
     skipPermissionsFlag: env.skipPermissionsFlag,
+    runtimeDir: env.runtimeDir,
+    hookSocketPath: env.hookSocketPath,
+    hookBridgeCommand: env.hookBridgeCommand,
   });
+  // A process-lifetime logger for the approval server (it outlives any single CP
+  // connection), so its fail-closed bounds + late socket errors are observable.
+  const approvalLogger = createLogger(env.logLevel, randomUUID(), opts.write);
+  const approvals = new ApprovalServer({
+    verifySession: (sessionId, nonce) => spawner.verifyHookNonce(sessionId, nonce),
+    noConsumerMs: env.approvalNoConsumerMs,
+    claimTimeoutMs: env.approvalClaimTimeoutMs,
+    // A late server `error` (post-bind) is logged, never thrown — it must not crash
+    // the long-lived Agent (which would also drop every live terminal session).
+    onError: (err) =>
+      approvalLogger.log('error', 'hook approval socket error', { error: redactSecrets(err.message) }),
+  });
+  // Bind the hook-bridge Unix socket once. A bind failure is logged but NOT fatal:
+  // with no socket, bridges can't connect and every gated call fails closed (safe)
+  // — but co-pilot gating is then UNIVERSALLY broken, so log it loudly so an
+  // operator can see why no approval prompts ever appear.
+  try {
+    await approvals.start(env.hookSocketPath);
+  } catch (err) {
+    approvalLogger.log('error', 'hook approval socket failed to bind — co-pilot gating disabled (all gated calls fail closed)', {
+      error: redactSecrets(String((err as Error)?.message ?? err)),
+      socketPath: env.hookSocketPath,
+    });
+  }
 
   for (;;) {
     const correlationId = randomUUID();
@@ -186,7 +217,7 @@ export async function runAgent(env: AgentEnv, opts: RunOptions = {}): Promise<vo
     logger.log('info', 'dialling control plane', { url: env.controlPlaneWsUrl, attempt });
     let established = false;
     try {
-      established = await connectOnce(env, readToken(), spawner, logger);
+      established = await connectOnce(env, readToken(), spawner, approvals, logger);
     } catch (err) {
       logger.log('error', 'connection attempt failed', {
         error: redactSecrets(String((err as Error)?.message ?? err)),

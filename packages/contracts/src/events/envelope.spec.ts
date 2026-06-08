@@ -8,6 +8,8 @@ import {
   connectionAckSchema,
   eventEnvelopeSchema,
   hostReachabilityChangedSchema,
+  sessionApprovalRequestedSchema,
+  sessionApprovalResolvedSchema,
   sessionStatusChangedSchema,
   wsEnvelopeSchema,
 } from './index.js';
@@ -46,11 +48,13 @@ describe('WS event envelope', () => {
     ).toThrow();
   });
 
-  it('exposes the FR-32 event names plus the Story 2.1 reachability event', () => {
-    expect(WS_EVENT_NAMES).toHaveLength(8);
+  it('exposes the FR-32 event names plus the Story 2.1/2.5 events', () => {
+    expect(WS_EVENT_NAMES).toHaveLength(10);
     expect(WS_EVENT_NAMES).toContain('decision.flagged');
     expect(WS_EVENT_NAMES).toContain('budget.exceeded');
     expect(WS_EVENT_NAMES).toContain('host.reachability.changed');
+    expect(WS_EVENT_NAMES).toContain('session.approval.requested');
+    expect(WS_EVENT_NAMES).toContain('session.approval.resolved');
   });
 });
 
@@ -147,6 +151,66 @@ describe('session.status.changed payload (Story 2.3)', () => {
     expect(
       sessionStatusChangedSchema.safeParse({ sessionId, status: 'zombie', hostId, projectId, endedAt: null })
         .success,
+    ).toBe(false);
+  });
+});
+
+describe('session.approval.* payloads (Story 2.5)', () => {
+  const approvalId = id.approval.generate();
+  const sessionId = id.session.generate();
+  const hostId = id.host.generate();
+  const projectId = id.project.generate();
+
+  it('accepts a requested payload and rides its envelope', () => {
+    const data = {
+      approvalId,
+      sessionId,
+      hostId,
+      projectId,
+      toolName: 'Bash',
+      toolSummary: 'Bash: `npm test`',
+      requestedAt: '2026-06-08T12:00:00.000Z',
+    };
+    expect(sessionApprovalRequestedSchema.parse(data)).toEqual(data);
+    const envelope = eventEnvelopeSchema(sessionApprovalRequestedSchema).parse({
+      type: 'session.approval.requested',
+      version: 1,
+      ts: '2026-06-08T12:00:00.000Z',
+      data,
+    });
+    expect(envelope.data.approvalId).toBe(approvalId);
+  });
+
+  it('accepts each resolved status with the right scope shape', () => {
+    for (const [status, scope] of [
+      ['approved', 'once'],
+      ['approved', 'always'],
+      ['denied', 'once'],
+      ['expired', null],
+    ] as const) {
+      const data = { approvalId, sessionId, status, scope, resolvedAt: '2026-06-08T12:00:00.000Z' };
+      expect(sessionApprovalResolvedSchema.parse(data)).toEqual(data);
+    }
+  });
+
+  it('rejects a wrong-domain approvalId and an unknown status', () => {
+    expect(
+      sessionApprovalResolvedSchema.safeParse({
+        approvalId: id.session.generate(),
+        sessionId,
+        status: 'approved',
+        scope: 'once',
+        resolvedAt: '2026-06-08T12:00:00.000Z',
+      }).success,
+    ).toBe(false);
+    expect(
+      sessionApprovalResolvedSchema.safeParse({
+        approvalId,
+        sessionId,
+        status: 'maybe',
+        scope: null,
+        resolvedAt: '2026-06-08T12:00:00.000Z',
+      }).success,
     ).toBe(false);
   });
 });

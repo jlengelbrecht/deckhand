@@ -78,6 +78,14 @@ export default defineConfig({
       dependencies: ['agent-setup'],
       use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
     },
+    {
+      // Hook-gating journey (Story 2.5): drive a gated tool call from the browser
+      // through the full AR-17 path — approve, deny, always-allow — on the live agent.
+      name: 'hook-gating',
+      testMatch: /hook-gating\.spec\.ts/,
+      dependencies: ['agent-setup'],
+      use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
+    },
   ],
   webServer: [
     {

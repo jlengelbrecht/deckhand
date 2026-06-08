@@ -31,6 +31,7 @@ import { SafetyService } from '../safety/safety.service.js';
 
 interface SessionRow {
   id: string;
+  operatorId?: string;
   hostId: string;
   projectId: string;
   mode: string;
@@ -38,6 +39,7 @@ interface SessionRow {
   agentPid: number | null;
   startedAt: Date | null;
   endedAt: Date | null;
+  blockedReason: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -52,11 +54,19 @@ function toSummary(row: SessionRow): SessionSummary {
     agentPid: row.agentPid,
     startedAt: row.startedAt ? row.startedAt.toISOString() : null,
     endedAt: row.endedAt ? row.endedAt.toISOString() : null,
-    // No column in 2.3 — the blocked prompt is sourced by Story 2.5's hook-gating.
-    blockedReason: null,
+    // Driven by Story 2.5's hook-gating: set when a gate blocks, cleared on resolve.
+    blockedReason: row.blockedReason ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
+}
+
+/** The session context the co-pilot module needs to surface a hook-gate (Story 2.5). */
+export interface SessionApprovalContext {
+  operatorId: string;
+  hostId: string;
+  projectId: string;
+  status: string;
 }
 
 /**
@@ -388,5 +398,50 @@ export class SessionsService {
         this.logger.warn(`reconcile of session ${row.id} failed: ${(err as Error).message}`);
       }
     }
+  }
+
+  /**
+   * Resolve the owner/project/host/status for a session a hook-gate fired on
+   * (FR-13 / AR-17; Story 2.5). The Agent is trusted to name a real session id, so
+   * this is NOT operator-scoped (unlike {@link get}); returns null for an unknown
+   * id so the co-pilot can fail-closed.
+   */
+  async findApprovalContext(sessionId: string): Promise<SessionApprovalContext | null> {
+    const row = (await this.prisma.client.session.findFirst({
+      where: { id: sessionId },
+    })) as SessionRow | null;
+    if (!row || row.operatorId == null) return null;
+    return { operatorId: row.operatorId, hostId: row.hostId, projectId: row.projectId, status: row.status };
+  }
+
+  /**
+   * Mark a `running` session `blocked` on a hook-gate, recording the inline prompt
+   * (Story 2.5, AC2). Guarded on `running` so a concurrent terminate/exit isn't
+   * clobbered; emits `session.status.changed` so the tile reflects it. Returns
+   * whether the transition applied.
+   */
+  async setBlocked(sessionId: string, reason: string): Promise<boolean> {
+    const { count } = await this.prisma.client.session.updateMany({
+      where: { id: sessionId, status: 'running' },
+      data: { status: 'blocked', blockedReason: reason },
+    });
+    if (count === 0) return false;
+    const row = (await this.prisma.client.session.findFirst({ where: { id: sessionId } })) as SessionRow;
+    this.emit(row);
+    return true;
+  }
+
+  /**
+   * Clear a hook-gate block, returning the session to `running` (Story 2.5). Guarded
+   * on `blocked` (a terminate/exit that won the race wins); emits the transition.
+   */
+  async clearBlocked(sessionId: string): Promise<void> {
+    const { count } = await this.prisma.client.session.updateMany({
+      where: { id: sessionId, status: 'blocked' },
+      data: { status: 'running', blockedReason: null },
+    });
+    if (count === 0) return;
+    const row = (await this.prisma.client.session.findFirst({ where: { id: sessionId } })) as SessionRow;
+    this.emit(row);
   }
 }

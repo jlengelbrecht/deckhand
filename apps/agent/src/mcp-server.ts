@@ -1,15 +1,18 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   type HostReachability,
+  mcpAwaitApproval,
   mcpListSessions,
   mcpOpenTerminalStream,
   mcpReportHealth,
+  mcpResolveApproval,
   mcpRunGate,
   mcpSpawnSession,
   mcpTerminateSession,
 } from '@deckhand/contracts';
 import { z } from 'zod';
 import { openTerminalStream, type TerminalTransportDeps } from './pty.js';
+import type { ApprovalServer } from './hooks/approval-server.js';
 import { defaultSessionSpawner, type SessionSpawner } from './session-spawner.js';
 
 /** This Agent build's version — reported during registration (AC4). */
@@ -26,6 +29,8 @@ export interface AgentMcpOptions {
   spawner?: SessionSpawner;
   /** Terminal dial-back transport (FR-7; Story 2.4). Absent → openTerminalStream errors. */
   terminal?: TerminalTransportDeps;
+  /** Hook-gate approval server (FR-13 / AR-17; Story 2.5). Absent → await/resolveApproval error. */
+  approvals?: ApprovalServer;
 }
 
 /**
@@ -133,6 +138,54 @@ export function runOpenTerminalStream(
   }
 }
 
+/**
+ * Run the `awaitApproval` long-poll (FR-13 / AR-17; LIVE in Story 2.5). Returns
+ * the next pending hook-gate (or `{ approval: null }` after `timeoutMs`) so the
+ * Control Plane can surface it to the operator. A missing approval server
+ * surfaces as a typed `isError`. Async — the response resolves when a gate
+ * arrives or the poll times out. Pure over the injected server.
+ */
+export async function runAwaitApproval(
+  approvals: ApprovalServer | undefined,
+  args: z.infer<typeof mcpAwaitApproval.args>,
+) {
+  if (!approvals) {
+    return {
+      isError: true as const,
+      content: [{ type: 'text' as const, text: 'awaitApproval failed: approval server not configured' }],
+    };
+  }
+  const approval = await approvals.takePending(args.timeoutMs);
+  const result = { approval };
+  return {
+    content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+    structuredContent: result,
+  };
+}
+
+/**
+ * Run the `resolveApproval` tool (FR-13 / AR-17; LIVE in Story 2.5). Delivers the
+ * operator's decision so the blocked hook-bridge unblocks. Idempotent — an
+ * unknown/already-resolved id returns `{ applied: false }`. A missing approval
+ * server surfaces as a typed `isError`. Pure over the injected server.
+ */
+export function runResolveApproval(
+  approvals: ApprovalServer | undefined,
+  args: z.infer<typeof mcpResolveApproval.args>,
+) {
+  if (!approvals) {
+    return {
+      isError: true as const,
+      content: [{ type: 'text' as const, text: 'resolveApproval failed: approval server not configured' }],
+    };
+  }
+  const result = approvals.resolve(args.approvalId, args.decision, args.reason);
+  return {
+    content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+    structuredContent: result,
+  };
+}
+
 /** Typed "registered but not yet implemented" result for the inert tools. */
 function notImplemented(tool: string, sinceStory: string) {
   return {
@@ -151,15 +204,17 @@ function notImplemented(tool: string, sinceStory: string) {
  * tools from `packages/contracts/mcp`; the Control Plane CLIENT calls them. This
  * is the entire capability surface of the VM — there is no arbitrary-command
  * path (NFR-1 trust edge). `reportHealth`/`spawnSession`/`terminateSession`/
- * `listSessions`/`openTerminalStream` are live; only `runGate` stays
- * registered-but-inert until its story (2.5), so a caller sees the full contract
- * today but that one action stays dark.
+ * `listSessions`/`openTerminalStream`/`awaitApproval`/`resolveApproval` are live;
+ * only `runGate` stays registered-but-inert until its story — `runGate` is a
+ * VALIDATION gate (FR-23-25, Epic 4), DISTINCT from this story's hook gating
+ * (FR-13), which is served by `awaitApproval`/`resolveApproval`.
  */
 export function buildAgentMcpServer(opts: AgentMcpOptions): McpServer {
   const agentVersion = opts.agentVersion ?? AGENT_VERSION;
   const uptime = opts.uptimeSec ?? (() => process.uptime());
   const spawner = opts.spawner ?? defaultSessionSpawner();
   const terminal = opts.terminal;
+  const approvals = opts.approvals;
 
   const server = new McpServer({ name: 'deckhand-agent', version: agentVersion });
 
@@ -216,10 +271,12 @@ export function buildAgentMcpServer(opts: AgentMcpOptions): McpServer {
     () => runListSessions(spawner),
   );
 
+  // runGate is a VALIDATION gate (FR-23-25, Epic 4) — NOT this story's hook gating.
+  // It stays registered-but-inert until that epic; do not implement hook gating here.
   server.registerTool(
     mcpRunGate.name,
     { description: mcpRunGate.description, inputSchema: mcpRunGate.args.shape },
-    () => notImplemented(mcpRunGate.name, '2.5'),
+    () => notImplemented(mcpRunGate.name, 'Epic 4 (FR-23-25 validation gates)'),
   );
 
   // openTerminalStream is LIVE in 2.4: the Control Plane signals it; the Agent
@@ -233,6 +290,29 @@ export function buildAgentMcpServer(opts: AgentMcpOptions): McpServer {
       outputSchema: mcpOpenTerminalStream.result.shape,
     },
     (args) => runOpenTerminalStream(spawner, terminal, args),
+  );
+
+  // awaitApproval + resolveApproval are LIVE in 2.5: the Control Plane long-polls
+  // for the next hook-gate (CP→Agent — no role inversion) and delivers the
+  // operator's decision. The bridge↔Agent IPC is the Unix socket, off this channel.
+  server.registerTool(
+    mcpAwaitApproval.name,
+    {
+      description: mcpAwaitApproval.description,
+      inputSchema: mcpAwaitApproval.args.shape,
+      outputSchema: mcpAwaitApproval.result.shape,
+    },
+    (args) => runAwaitApproval(approvals, args),
+  );
+
+  server.registerTool(
+    mcpResolveApproval.name,
+    {
+      description: mcpResolveApproval.description,
+      inputSchema: mcpResolveApproval.args.shape,
+      outputSchema: mcpResolveApproval.result.shape,
+    },
+    (args) => runResolveApproval(approvals, args),
   );
 
   return server;

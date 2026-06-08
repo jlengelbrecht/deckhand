@@ -329,6 +329,54 @@ export function buildOpenApiDocument(): Record<string, unknown> {
           },
         },
       },
+      // --- Co-pilot hook-gate approvals (FR-13/AR-17, dual-guard) ------------
+      '/api/v1/sessions/{sessionId}/approvals': {
+        get: {
+          operationId: 'listSessionApprovals',
+          summary: 'List a session\'s hook-gate approvals (filter by status)',
+          security: SESSION_OR_TOKEN,
+          parameters: [
+            { name: 'sessionId', in: 'path', required: true, schema: { type: 'string' } },
+            {
+              name: 'status',
+              in: 'query',
+              required: false,
+              schema: { type: 'string', enum: ['pending', 'approved', 'denied', 'expired'] },
+            },
+          ],
+          responses: {
+            '200': {
+              description: 'Approvals',
+              content: {
+                'application/json': { schema: { type: 'array', items: ref('SessionApprovalSummary') } },
+              },
+            },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (sessions:read)', content: problem },
+            '404': { description: 'No such session', content: problem },
+          },
+        },
+      },
+      '/api/v1/sessions/{sessionId}/approvals/{approvalId}': {
+        post: {
+          operationId: 'resolveSessionApproval',
+          summary: 'Approve or deny a pending hook-gate (optionally always-allow)',
+          security: SESSION_OR_TOKEN,
+          parameters: [
+            { name: 'sessionId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'approvalId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { content: json('ResolveApprovalRequest') },
+          responses: {
+            '200': { description: 'Resolved approval', content: json('SessionApprovalSummary') },
+            '400': { description: 'Malformed request', content: problem },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (sessions:approve)', content: problem },
+            '404': { description: 'No such session or approval', content: problem },
+            '409': { description: 'Approval already resolved', content: problem },
+          },
+        },
+      },
       // --- Representative scoped resource (FR-9, dual-guard) ------------------
       '/api/v1/identity': {
         get: {

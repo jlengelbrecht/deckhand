@@ -16,6 +16,13 @@ export const ID_PREFIXES = {
   // Per-Host Agent (Epic 2 / Story 2.1). One `agt_` id is minted per registered
   // Agent connection and recorded on the Host (`Host.agentId`).
   agent: 'agt',
+  // Co-pilot hook-gate approval (Epic 2 / Story 2.5). One `apr_` id per gated
+  // tool call awaiting an approve/deny decision. Distinct from `dec_`
+  // (`DecisionId`), which is reserved for the v2 Supervisor decision log.
+  approval: 'apr',
+  // Always-allow rule (Epic 2 / Story 2.5). One `aar_` id per recorded
+  // "always allow this" rule that auto-approves matching future gated calls.
+  allowRule: 'aar',
 } as const;
 
 export type IdDomain = keyof typeof ID_PREFIXES;
@@ -32,6 +39,8 @@ export type DecisionId = PrefixedId<'dec'>;
 export type OperatorId = PrefixedId<'op'>;
 export type TokenId = PrefixedId<'tok'>;
 export type AgentId = PrefixedId<'agt'>;
+export type ApprovalId = PrefixedId<'apr'>;
+export type AllowRuleId = PrefixedId<'aar'>;
 
 // Crockford base32, 26 chars, excludes I L O U.
 const ULID_BODY = '[0-9A-HJKMNP-TV-Z]{26}';
@@ -69,6 +78,8 @@ export const id = {
   operator: makeFactory('op'),
   token: makeFactory('tok'),
   agent: makeFactory('agt'),
+  approval: makeFactory('apr'),
+  allowRule: makeFactory('aar'),
 } as const;
 
 // --- Branded id Zod schemas (resolves the Story 1.1 deferred item) ----------
@@ -93,3 +104,5 @@ export const decisionIdSchema = z.string().refine((v): boolean => id.decision.is
 export const operatorIdSchema = z.string().refine((v): boolean => id.operator.is(v), 'must be an op_ ULID');
 export const tokenIdSchema = z.string().refine((v): boolean => id.token.is(v), 'must be a tok_ ULID');
 export const agentIdSchema = z.string().refine((v): boolean => id.agent.is(v), 'must be an agt_ ULID');
+export const approvalIdSchema = z.string().refine((v): boolean => id.approval.is(v), 'must be an apr_ ULID');
+export const allowRuleIdSchema = z.string().refine((v): boolean => id.allowRule.is(v), 'must be an aar_ ULID');

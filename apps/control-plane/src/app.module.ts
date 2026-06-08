@@ -9,6 +9,7 @@ import { DbModule } from './db/db.module.js';
 import { DatabaseHealthService } from './health/db.health.js';
 import { AgentsModule } from './modules/agents/agents.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { CoPilotModule } from './modules/co-pilot/co-pilot.module.js';
 import { HostsModule } from './modules/hosts/hosts.module.js';
 import { ProjectsModule } from './modules/projects/projects.module.js';
 import { RealtimeModule } from './modules/realtime/realtime.module.js';
@@ -37,6 +38,7 @@ export class AppModule {
         AgentsModule,
         SessionsModule,
         TerminalModule,
+        CoPilotModule,
       ],
       controllers: [AppController],
       providers: [

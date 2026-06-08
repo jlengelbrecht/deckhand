@@ -2,8 +2,19 @@
 // Event names follow `domain.entity.action`. Every event ships inside the
 // versioned envelope `{ type, version, ts, data }`. Defined once here.
 import { z } from 'zod';
-import { agentIdSchema, hostIdSchema, projectIdSchema, sessionIdSchema } from '../ids.js';
-import { hostReachabilitySchema, sessionStatusSchema } from '../api/index.js';
+import {
+  agentIdSchema,
+  approvalIdSchema,
+  hostIdSchema,
+  projectIdSchema,
+  sessionIdSchema,
+} from '../ids.js';
+import {
+  APPROVAL_TOOL_NAME_MAX,
+  APPROVAL_TOOL_SUMMARY_MAX,
+  hostReachabilitySchema,
+  sessionStatusSchema,
+} from '../api/index.js';
 
 export const WS_EVENT_NAMES = [
   'session.status.changed',
@@ -17,6 +28,11 @@ export const WS_EVENT_NAMES = [
   // the registry (FR-4, AC4; Story 2.1). Drives the Settings Registry state pill
   // live (UX-DR3/UX-DR20).
   'host.reachability.changed',
+  // A gated tool call is awaiting an approve/deny decision (FR-13 / AR-17; Story
+  // 2.5). Drives the inline approve/deny prompt in the terminal (UX-DR6).
+  'session.approval.requested',
+  // A pending hook-gate was resolved — approved, denied, or expired (Story 2.5).
+  'session.approval.resolved',
 ] as const;
 
 export type WsEventName = (typeof WS_EVENT_NAMES)[number];
@@ -77,6 +93,40 @@ export const sessionStatusChangedSchema = z.object({
   endedAt: z.iso.datetime().nullable(),
 });
 export type SessionStatusChanged = z.infer<typeof sessionStatusChangedSchema>;
+
+/**
+ * Payload of `session.approval.requested` (FR-13 / AR-17; Story 2.5). Emitted
+ * when the Agent's `PreToolUse` hook pauses a gated tool call and no always-allow
+ * rule matches — the operator must approve/deny. Carries the tool name + a human
+ * one-liner so the browser can render the inline prompt (UX-DR6) and set the
+ * session's `blockedReason` without a refetch.
+ */
+export const sessionApprovalRequestedSchema = z.object({
+  approvalId: approvalIdSchema,
+  sessionId: sessionIdSchema,
+  hostId: hostIdSchema,
+  projectId: projectIdSchema,
+  toolName: z.string().max(APPROVAL_TOOL_NAME_MAX),
+  toolSummary: z.string().max(APPROVAL_TOOL_SUMMARY_MAX),
+  requestedAt: z.iso.datetime(),
+});
+export type SessionApprovalRequested = z.infer<typeof sessionApprovalRequestedSchema>;
+
+/**
+ * Payload of `session.approval.resolved` (Story 2.5). Emitted when a pending
+ * gate settles — by an operator decision, an auto-approving always-allow rule, or
+ * a fail-closed expiry. `scope` is `always` when an always-allow rule was
+ * recorded (AC3), `once` for a one-off decision, null for an expiry. Drives the
+ * browser to clear the inline prompt and reconcile the session tile (UX-DR20).
+ */
+export const sessionApprovalResolvedSchema = z.object({
+  approvalId: approvalIdSchema,
+  sessionId: sessionIdSchema,
+  status: z.enum(['approved', 'denied', 'expired']),
+  scope: z.enum(['once', 'always']).nullable(),
+  resolvedAt: z.iso.datetime(),
+});
+export type SessionApprovalResolved = z.infer<typeof sessionApprovalResolvedSchema>;
 
 // --- WS control frames (FR-9/AR-4; Story 1.5) -------------------------------
 // The secure WS surface sends control frames — a `connection.ack` after a

@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   ID_PREFIXES,
   agentIdSchema,
+  allowRuleIdSchema,
+  approvalIdSchema,
   hostIdSchema,
   id,
   projectIdSchema,
@@ -15,6 +17,8 @@ describe('prefixed-ULID id helpers', () => {
   it('exposes a factory for every required domain', () => {
     expect(domains.sort()).toEqual([
       'agent',
+      'allowRule',
+      'approval',
       'card',
       'decision',
       'host',
@@ -79,6 +83,19 @@ describe('prefixed-ULID id helpers', () => {
     expect(id.agent.is(agent)).toBe(true);
     expect(id.host.is(agent)).toBe(false);
   });
+
+  it('mints approval + allow-rule ids with apr_/aar_ prefixes (FR-13 hook gating)', () => {
+    const approval = id.approval.generate();
+    const rule = id.allowRule.generate();
+    expect(approval.startsWith('apr_')).toBe(true);
+    expect(rule.startsWith('aar_')).toBe(true);
+    expect(id.approval.is(approval)).toBe(true);
+    expect(id.allowRule.is(rule)).toBe(true);
+    // Distinct domains — neither cross-recognises the other or the dec_ log id.
+    expect(id.approval.is(rule)).toBe(false);
+    expect(id.allowRule.is(approval)).toBe(false);
+    expect(id.approval.is(id.decision.generate())).toBe(false);
+  });
 });
 
 // Branded id Zod schemas (resolves the Story 1.1 deferred item) — wire-facing id
@@ -90,6 +107,8 @@ describe('branded id Zod schemas', () => {
     { name: 'project', schema: projectIdSchema, good: id.project.generate(), bad: id.host.generate() },
     { name: 'agent', schema: agentIdSchema, good: id.agent.generate(), bad: id.host.generate() },
     { name: 'token', schema: tokenIdSchema, good: id.token.generate(), bad: id.operator.generate() },
+    { name: 'approval', schema: approvalIdSchema, good: id.approval.generate(), bad: id.allowRule.generate() },
+    { name: 'allowRule', schema: allowRuleIdSchema, good: id.allowRule.generate(), bad: id.approval.generate() },
   ] as const;
 
   for (const { name, schema, good, bad } of cases) {

@@ -16,9 +16,11 @@
 // v1 SIMPLIFICATION: the process starts in `<workspaceRoot>/<projectId>` with no
 // repo clone or git-worktree isolation — real checkout is Epic 4 (FR-19-22) and
 // sandbox/worktree-per-session is Epic 5 (FR-28). Those land behind this seam.
-import { mkdirSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import * as nodePty from 'node-pty';
 import type { IPty } from 'node-pty';
 import { mcpSpawnSession, mcpTerminateSession } from '@deckhand/contracts';
@@ -39,16 +41,81 @@ export const DEFAULT_PTY_COLS = 80;
 export const DEFAULT_PTY_ROWS = 24;
 /** Recent PTY output retained + replayed on (re)attach (AC2; Story 2.4). */
 export const SCROLLBACK_LIMIT_BYTES = 256 * 1024;
+/**
+ * The default PreToolUse matcher for hook gating (AR-17; Story 2.5): MCP tools +
+ * Bash/Edit/Write. Read-only tools (Read/Grep) fall through to Claude's default
+ * behaviour. Pipe-separated plain names are exact; `mcp__.*` is a regex matching
+ * any MCP tool. [Claude Code hooks matcher syntax, verified 2026-06]
+ */
+export const DEFAULT_HOOK_MATCHER = 'Bash|Edit|Write|mcp__.*';
+/**
+ * A generous Claude-side hook timeout (seconds). Claude Code's hook timeout is
+ * FAIL-OPEN (the tool proceeds on timeout), so this is only a never-reached
+ * backstop — the bridge + Control-Plane TTL always return an explicit decision
+ * first (Story 2.5 fail-closed ordering).
+ */
+export const DEFAULT_HOOK_TIMEOUT_SEC = 3600;
 /** Where per-project session working directories live when not configured. */
 export function defaultWorkspaceRoot(): string {
   return join(homedir(), '.deckhand', 'workspaces');
+}
+/** Per-session runtime dir (hook settings, sockets) — NEVER the project/repo tree. */
+export function defaultRuntimeDir(): string {
+  return join(homedir(), '.deckhand', 'run');
+}
+
+/**
+ * The default shell command Claude runs as the PreToolUse hook: this Node binary
+ * executing the bundled `hook-bridge.js` that sits next to this module in the
+ * compiled agent (Story 2.5). Overridable via `AGENT_HOOK_BRIDGE_CMD`. The bridge
+ * is fail-closed, so if it can't be resolved/run the gate denies (never opens).
+ */
+/**
+ * Quote a hook-command token for the shell Claude Code runs the `command` string
+ * in: a token containing whitespace or a shell metacharacter is wrapped in double
+ * quotes with `"` `\` `$` and backtick escaped. So a Node binary or bridge path
+ * under e.g. `/opt/My Agent/` no longer splits into the wrong argv (which would
+ * silently break the gate) and a crafted install path can't inject shell tokens.
+ */
+export function shellQuote(token: string): string {
+  if (!/[\s"'\\$`]/.test(token)) return token;
+  return `"${token.replace(/(["\\$`])/g, '\\$1')}"`;
+}
+
+export function defaultHookBridgeCommand(): string {
+  const bridgePath = fileURLToPath(new URL('./hooks/hook-bridge.js', import.meta.url));
+  return `${shellQuote(process.execPath)} ${shellQuote(bridgePath)}`;
+}
+
+/**
+ * Build the per-session Claude Code settings object injected via `--settings`
+ * (AR-17; Story 2.5). It carries a single `PreToolUse` hook that runs the bundled
+ * hook-bridge for every gated tool. Injected per-session at launch so the
+ * project's committed `.claude/` is never edited (AC1) and concurrent sessions
+ * never share/clobber a global hook config.
+ */
+export function buildHookSettings(
+  bridgeCommand: string,
+  matcher: string = DEFAULT_HOOK_MATCHER,
+  timeoutSec: number = DEFAULT_HOOK_TIMEOUT_SEC,
+): Record<string, unknown> {
+  return {
+    hooks: {
+      PreToolUse: [
+        {
+          matcher,
+          hooks: [{ type: 'command', command: bridgeCommand, timeout: timeoutSec }],
+        },
+      ],
+    },
+  };
 }
 
 /** Injectable PTY-spawn seam (defaults to `node-pty.spawn`) so tests never launch a real coding agent. */
 export type PtySpawnFn = (
   command: string,
   args: string[],
-  options: { cwd: string; cols: number; rows: number },
+  options: { cwd: string; cols: number; rows: number; env: Record<string, string> },
 ) => IPty;
 
 /**
@@ -66,10 +133,22 @@ export interface SessionSpawnerOptions {
   workspaceRoot: string;
   codingAgentCmd: string;
   skipPermissionsFlag: string;
+  /** Per-session runtime dir for the injected `--settings` file (Story 2.5). */
+  runtimeDir: string;
+  /** Unix-socket path the hook-bridge connects to (injected into the PTY env; Story 2.5). */
+  hookSocketPath: string;
+  /** Shell command Claude runs as the PreToolUse hook (the bundled bridge; Story 2.5). */
+  hookBridgeCommand: string;
   /** Injectable for tests; defaults to `node-pty.spawn`. */
   spawn?: PtySpawnFn;
   /** Injectable for tests; defaults to a recursive mkdir. */
   mkdir?: (dir: string) => void;
+  /** Injectable for tests; writes the per-session settings file (default mkdir+writeFile). */
+  writeSettings?: (path: string, contents: string) => void;
+  /** Injectable for tests; removes a session's settings dir on exit (default recursive rm). */
+  removeSettings?: (dir: string) => void;
+  /** Injectable for tests; mints the per-session hook nonce (default 32 random hex bytes). */
+  randomNonce?: () => string;
   /** Injectable clock for tests; defaults to `new Date()`. */
   now?: () => Date;
   /** Injectable for tests; defaults to `pty.kill(signal)`. */
@@ -132,6 +211,10 @@ interface TrackedSession {
   sinks: Set<TerminalSink>;
   /** Flips true on the first attach — drives the "reattached, live" announce (AC2). */
   everAttached: boolean;
+  /** Per-session hook-bridge nonce (Story 2.5); null for `unattended` (no hook). */
+  hookNonce: string | null;
+  /** Per-session `--settings` dir to reap on exit (Story 2.5); null when none was written. */
+  settingsDir: string | null;
 }
 
 export class SessionSpawner {
@@ -139,8 +222,14 @@ export class SessionSpawner {
   private readonly workspaceRoot: string;
   private readonly codingAgentCmd: string;
   private readonly skipPermissionsFlag: string;
+  private readonly runtimeDir: string;
+  private readonly hookSocketPath: string;
+  private readonly hookBridgeCommand: string;
   private readonly spawnFn: PtySpawnFn;
   private readonly mkdir: (dir: string) => void;
+  private readonly writeSettings: (path: string, contents: string) => void;
+  private readonly removeSettings: (dir: string) => void;
+  private readonly randomNonce: () => string;
   private readonly now: () => Date;
   private readonly kill: KillFn;
 
@@ -148,6 +237,9 @@ export class SessionSpawner {
     this.workspaceRoot = opts.workspaceRoot;
     this.codingAgentCmd = opts.codingAgentCmd;
     this.skipPermissionsFlag = opts.skipPermissionsFlag;
+    this.runtimeDir = opts.runtimeDir;
+    this.hookSocketPath = opts.hookSocketPath;
+    this.hookBridgeCommand = opts.hookBridgeCommand;
     this.spawnFn =
       opts.spawn ??
       ((cmd, args, options) =>
@@ -156,9 +248,18 @@ export class SessionSpawner {
           cwd: options.cwd,
           cols: options.cols,
           rows: options.rows,
-          env: process.env as Record<string, string>,
+          env: options.env,
         }));
     this.mkdir = opts.mkdir ?? ((dir) => void mkdirSync(dir, { recursive: true }));
+    this.writeSettings =
+      opts.writeSettings ??
+      ((path, contents) => {
+        mkdirSync(dirname(path), { recursive: true });
+        writeFileSync(path, contents, { mode: 0o600 });
+      });
+    this.removeSettings =
+      opts.removeSettings ?? ((dir) => void rmSync(dir, { recursive: true, force: true }));
+    this.randomNonce = opts.randomNonce ?? (() => randomBytes(32).toString('hex'));
     this.now = opts.now ?? (() => new Date());
     this.kill = opts.kill ?? ((pty, signal) => pty.kill(signal));
   }
@@ -181,15 +282,50 @@ export class SessionSpawner {
     }
 
     const cwd = join(this.workspaceRoot, args.projectId);
-    this.mkdir(cwd);
 
-    const cmdArgs = args.mode === 'unattended' ? [this.skipPermissionsFlag] : [];
+    // Hook gating (AR-17; Story 2.5). A `normal` (co-pilot) session is gated by the
+    // injected PreToolUse hook — so it runs WITHOUT `--dangerously-skip-permissions`
+    // (a hook `allow` suppresses Claude's native prompt; the browser is the single
+    // approval surface). An `unattended` session keeps the 2.2/2.3 skip-flag
+    // behaviour unchanged (Auto-Mode auto-approval is v2 Supervisor scope). The
+    // hook config is injected per-session via `--settings`, never into the project's
+    // committed `.claude/` (AC1).
+    //
+    // The filesystem prep (workspace mkdir + settings write) is wrapped so an
+    // unwritable runtime dir / ENOSPC surfaces as the SAME typed "failed to spawn"
+    // error as a PTY-launch failure, rather than throwing raw out of `spawn()`.
+    let cmdArgs: string[];
+    let env: Record<string, string> = process.env as Record<string, string>;
+    let hookNonce: string | null = null;
+    let settingsDir: string | null = null;
+    try {
+      this.mkdir(cwd);
+      if (args.mode === 'unattended') {
+        cmdArgs = [this.skipPermissionsFlag];
+      } else {
+        hookNonce = this.randomNonce();
+        settingsDir = join(this.runtimeDir, args.sessionId);
+        const settingsPath = join(settingsDir, 'settings.json');
+        this.writeSettings(settingsPath, JSON.stringify(buildHookSettings(this.hookBridgeCommand), null, 2));
+        cmdArgs = ['--settings', settingsPath];
+        env = {
+          ...(process.env as Record<string, string>),
+          DECKHAND_SESSION_ID: args.sessionId,
+          DECKHAND_HOOK_SOCK: this.hookSocketPath,
+          DECKHAND_HOOK_NONCE: hookNonce,
+        };
+      }
+    } catch (err) {
+      throw new Error(`failed to spawn coding agent: ${(err as Error).message}`);
+    }
+
     let pty: IPty;
     try {
       pty = this.spawnFn(this.codingAgentCmd, cmdArgs, {
         cwd,
         cols: DEFAULT_PTY_COLS,
         rows: DEFAULT_PTY_ROWS,
+        env,
       });
     } catch (err) {
       throw new Error(`failed to spawn coding agent: ${(err as Error).message}`);
@@ -226,6 +362,16 @@ export class SessionSpawner {
         }
       }
       sinks.clear();
+      // Reap the per-session `--settings` dir (it holds the injected hook config);
+      // otherwise stale settings + the minted nonce accumulate on disk across the
+      // life of the host (Story 2.5 review). Best-effort — never block teardown.
+      if (settingsDir) {
+        try {
+          this.removeSettings(settingsDir);
+        } catch {
+          // ignore — a leftover dir is harmless next to a teardown crash
+        }
+      }
     });
 
     const pid = pty.pid;
@@ -239,6 +385,8 @@ export class SessionSpawner {
       buffer,
       sinks,
       everAttached: false,
+      hookNonce,
+      settingsDir,
     });
 
     return mcpSpawnSession.result.parse({ pid, startedAt });
@@ -320,6 +468,19 @@ export class SessionSpawner {
     return this.sessions.has(sessionId);
   }
 
+  /**
+   * Verify a hook-bridge callback (Story 2.5): the call must name a live session
+   * this Agent spawned AND present that session's exact minted nonce. A constant
+   * comparison is unnecessary (the nonce is 256-bit random + the caller is already
+   * loopback-local), but an unknown session or a wrong nonce is rejected so a
+   * stray VM process can't forge an approval. Returns false for `unattended`
+   * sessions (no hook nonce was minted).
+   */
+  verifyHookNonce(sessionId: string, nonce: string): boolean {
+    const tracked = this.sessions.get(sessionId);
+    return tracked?.hookNonce != null && tracked.hookNonce === nonce;
+  }
+
   /** Count of live tracked sessions (observability/tests). */
   get size(): number {
     return this.sessions.size;
@@ -334,9 +495,13 @@ export class SessionSpawner {
  * (NFR-5; Story 2.4).
  */
 export function defaultSessionSpawner(): SessionSpawner {
+  const runtimeDir = process.env.AGENT_RUNTIME_DIR ?? defaultRuntimeDir();
   return new SessionSpawner({
     workspaceRoot: process.env.AGENT_WORKSPACE_ROOT ?? defaultWorkspaceRoot(),
     codingAgentCmd: process.env.AGENT_CODING_AGENT_CMD ?? DEFAULT_CODING_AGENT_CMD,
     skipPermissionsFlag: process.env.AGENT_SKIP_PERMISSIONS_FLAG ?? DEFAULT_SKIP_PERMISSIONS_FLAG,
+    runtimeDir,
+    hookSocketPath: process.env.AGENT_HOOK_SOCKET_PATH ?? join(runtimeDir, 'hooks.sock'),
+    hookBridgeCommand: process.env.AGENT_HOOK_BRIDGE_CMD ?? defaultHookBridgeCommand(),
   });
 }

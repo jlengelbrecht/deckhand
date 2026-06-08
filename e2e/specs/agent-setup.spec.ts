@@ -68,6 +68,10 @@ test('agent-setup: register host + project, mint token, boot the agent, await re
       DECKHAND_HOST_ID: host.id,
       AGENT_CODING_AGENT_CMD: fakeAgentCmd,
       AGENT_WORKSPACE_ROOT: workspaceRoot,
+      // Story 2.5: per-session runtime dir for the hook socket + the bundled
+      // hook-bridge the fake agent invokes to exercise the AR-17 gate path.
+      AGENT_RUNTIME_DIR: resolve(workspaceRoot, 'run'),
+      AGENT_HOOK_BRIDGE_CMD: `node ${resolve(repoRoot, 'apps/agent/dist/hooks/hook-bridge.js')}`,
       AGENT_LOG_LEVEL: 'warn',
     },
   });

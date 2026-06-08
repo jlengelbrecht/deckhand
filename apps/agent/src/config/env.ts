@@ -5,11 +5,14 @@
 // boot. A missing/malformed required variable names the offending variable and
 // exits 1 rather than dialling out half-configured. The bearer token is a secret
 // — its VALUE is never echoed in any error message (only the variable name).
+import { join } from 'node:path';
 import { z } from 'zod';
 import { hostIdSchema } from '@deckhand/contracts';
 import {
   DEFAULT_CODING_AGENT_CMD,
   DEFAULT_SKIP_PERMISSIONS_FLAG,
+  defaultHookBridgeCommand,
+  defaultRuntimeDir,
   defaultWorkspaceRoot,
 } from '../session-spawner.js';
 
@@ -74,6 +77,23 @@ const envSchema = z.object({
   AGENT_WORKSPACE_ROOT: z.string().min(1).default(defaultWorkspaceRoot()),
   AGENT_CODING_AGENT_CMD: z.string().min(1).default(DEFAULT_CODING_AGENT_CMD),
   AGENT_SKIP_PERMISSIONS_FLAG: z.string().min(1).default(DEFAULT_SKIP_PERMISSIONS_FLAG),
+  // Optional (Story 2.5): hook-gating runtime. Per-session `--settings` files +
+  // the hook-bridge Unix socket live under AGENT_RUNTIME_DIR (NOT the project
+  // tree). AGENT_HOOK_SOCKET_PATH defaults to `<runtime>/hooks.sock`;
+  // AGENT_HOOK_BRIDGE_CMD is the shell command Claude runs as the PreToolUse hook
+  // (defaults to this Node binary executing the bundled hook-bridge).
+  AGENT_RUNTIME_DIR: z.string().min(1).default(defaultRuntimeDir()),
+  AGENT_HOOK_SOCKET_PATH: z.string().min(1).optional(),
+  AGENT_HOOK_BRIDGE_CMD: z.string().min(1).default(defaultHookBridgeCommand()),
+  // Optional (Story 2.5): the two fail-closed transport bounds the approval server
+  // applies (the *human-wait* TTL is the Control Plane's, NOT these). NO_CONSUMER is
+  // how long a pending may sit with no `awaitApproval` consumer (CP channel down)
+  // before it denies; CLAIM_TIMEOUT is the backstop after the CP has CLAIMED a
+  // pending but never resolves it (CP crash mid-decision) — deliberately above any
+  // sane CP TTL yet below the bridge's 600s ceiling so the bridge always gets an
+  // explicit deny rather than a raw socket timeout.
+  AGENT_APPROVAL_NO_CONSUMER_MS: z.coerce.number().int().positive().default(10_000),
+  AGENT_APPROVAL_CLAIM_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
 });
 
 /**
@@ -105,6 +125,16 @@ export interface AgentEnv {
   codingAgentCmd: string;
   /** Flag appended for `unattended` (skip-permissions) sessions (FR-5). */
   skipPermissionsFlag: string;
+  /** Per-session hook-gating runtime dir (settings files; Story 2.5). */
+  runtimeDir: string;
+  /** Unix socket the hook-bridge connects to (Story 2.5). */
+  hookSocketPath: string;
+  /** Shell command Claude runs as the PreToolUse hook (the bundled bridge; Story 2.5). */
+  hookBridgeCommand: string;
+  /** Fail-closed bound for a pending with no CP `awaitApproval` consumer (Story 2.5). */
+  approvalNoConsumerMs: number;
+  /** Fail-closed backstop after the CP claims a pending but never resolves it (Story 2.5). */
+  approvalClaimTimeoutMs: number;
 }
 
 export type ValidateEnvResult =
@@ -133,6 +163,12 @@ export function validateEnv(source: Record<string, unknown> = process.env): Vali
         workspaceRoot: parsed.data.AGENT_WORKSPACE_ROOT,
         codingAgentCmd: parsed.data.AGENT_CODING_AGENT_CMD,
         skipPermissionsFlag: parsed.data.AGENT_SKIP_PERMISSIONS_FLAG,
+        runtimeDir: parsed.data.AGENT_RUNTIME_DIR,
+        hookSocketPath:
+          parsed.data.AGENT_HOOK_SOCKET_PATH ?? join(parsed.data.AGENT_RUNTIME_DIR, 'hooks.sock'),
+        hookBridgeCommand: parsed.data.AGENT_HOOK_BRIDGE_CMD,
+        approvalNoConsumerMs: parsed.data.AGENT_APPROVAL_NO_CONSUMER_MS,
+        approvalClaimTimeoutMs: parsed.data.AGENT_APPROVAL_CLAIM_TIMEOUT_MS,
       },
     };
   }

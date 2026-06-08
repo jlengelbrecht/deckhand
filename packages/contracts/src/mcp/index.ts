@@ -5,8 +5,15 @@
 // names are verb-first camelCase. `reportHealth` is implemented live in 2.1; the
 // session/gate/terminal tools stay registered-but-stubbed until their stories.
 import { z } from 'zod';
-import { hostIdSchema, projectIdSchema, sessionIdSchema } from '../ids.js';
-import { hostReachabilitySchema, sessionModeSchema } from '../api/index.js';
+import { approvalIdSchema, hostIdSchema, projectIdSchema, sessionIdSchema } from '../ids.js';
+import {
+  APPROVAL_REASON_MAX,
+  APPROVAL_RULE_SIGNATURE_MAX,
+  APPROVAL_TOOL_NAME_MAX,
+  APPROVAL_TOOL_SUMMARY_MAX,
+  hostReachabilitySchema,
+  sessionModeSchema,
+} from '../api/index.js';
 
 export const MCP_TOOLS = [
   'reportHealth',
@@ -15,6 +22,8 @@ export const MCP_TOOLS = [
   'listSessions',
   'runGate',
   'openTerminalStream',
+  'awaitApproval',
+  'resolveApproval',
 ] as const;
 export type McpToolName = (typeof MCP_TOOLS)[number];
 
@@ -128,6 +137,60 @@ export const mcpOpenTerminalStream = {
   result: z.object({ streamId: z.string() }),
 } satisfies McpTool;
 
+/**
+ * A hook-gate approval pending on the Agent (FR-13 / AR-17; Story 2.5). The
+ * session's Coding-Agent fired a `PreToolUse` hook for a gated tool call; the
+ * bundled hook-bridge is blocked on the Agent's Unix socket awaiting a decision.
+ * `toolSummary` is a human one-liner (e.g. `` Bash: `npm test` ``); the Control
+ * Plane shows it inline in the terminal (UX-DR6).
+ */
+export const pendingApprovalSchema = z.object({
+  approvalId: approvalIdSchema,
+  sessionId: sessionIdSchema,
+  toolName: z.string().max(APPROVAL_TOOL_NAME_MAX),
+  toolSummary: z.string().max(APPROVAL_TOOL_SUMMARY_MAX),
+  // The canonical always-allow match key, computed Agent-side (it knows tool
+  // internals) and echoed so the Control Plane can evaluate/record rules without
+  // knowing tool shapes (AR-24). NOT surfaced to the browser.
+  ruleSignature: z.string().max(APPROVAL_RULE_SIGNATURE_MAX),
+  requestedAt: z.iso.datetime(),
+});
+export type PendingApproval = z.infer<typeof pendingApprovalSchema>;
+
+/**
+ * Long-poll for the next pending hook-gate approval (FR-13 / AR-17; Story 2.5).
+ * This is the concrete callback mechanism the architecture deferred to the
+ * co-pilot story: the Control Plane (MCP client — NO role inversion) keeps
+ * exactly ONE outstanding `awaitApproval` per connected host and re-issues it on
+ * return. The Agent blocks the response until its hook-bridge registers a gated
+ * call, or returns `{ approval: null }` after `timeoutMs`. Control belongs on the
+ * MCP edge (architecture.md:604-605), not a raw-WS dial-back (passthrough-only).
+ */
+export const mcpAwaitApproval = {
+  name: 'awaitApproval',
+  description: 'Long-poll for the next pending hook-gate approval on this host.',
+  args: z.object({ timeoutMs: z.number().int().positive().max(120_000) }),
+  result: z.object({ approval: pendingApprovalSchema.nullable() }),
+} satisfies McpTool;
+
+/**
+ * Deliver an operator's decision for a pending hook-gate (FR-13 / AR-17; Story
+ * 2.5). The Control Plane calls this after the operator approves/denies in the
+ * browser (or on a fail-closed timeout), unblocking the Agent's hook-bridge so it
+ * emits Claude Code's `permissionDecision`. Idempotent: an unknown or
+ * already-resolved `approvalId` returns `{ applied: false }`.
+ */
+export const mcpResolveApproval = {
+  name: 'resolveApproval',
+  description: 'Resolve a pending hook-gate approval with an approve/deny decision.',
+  args: z.object({
+    approvalId: approvalIdSchema,
+    decision: z.enum(['approve', 'deny']),
+    reason: z.string().max(APPROVAL_REASON_MAX).optional(),
+  }),
+  result: z.object({ applied: z.boolean() }),
+} satisfies McpTool;
+
 export const MCP_TOOL_CONTRACTS = {
   reportHealth: mcpReportHealth,
   spawnSession: mcpSpawnSession,
@@ -135,4 +198,6 @@ export const MCP_TOOL_CONTRACTS = {
   listSessions: mcpListSessions,
   runGate: mcpRunGate,
   openTerminalStream: mcpOpenTerminalStream,
+  awaitApproval: mcpAwaitApproval,
+  resolveApproval: mcpResolveApproval,
 } as const;

@@ -6,6 +6,7 @@
 import { z } from 'zod';
 import {
   agentIdSchema,
+  approvalIdSchema,
   hostIdSchema,
   operatorIdSchema,
   projectIdSchema,
@@ -111,6 +112,11 @@ export const API_SCOPES = [
   // being able to terminate — least-privilege. The operator session cookie
   // carries full authority (empty scopes); a scoped token must carry this.
   'sessions:attach',
+  // Resolve a hook-gate approval (approve/deny) for an OWNED session (FR-13;
+  // Story 2.5). Distinct from `sessions:write` (lifecycle) and `sessions:attach`
+  // (terminal) — least-privilege. The operator session cookie carries full
+  // authority (empty scopes); a scoped token must carry this.
+  'sessions:approve',
 ] as const;
 export const apiScopeSchema = z.enum(API_SCOPES);
 export type ApiScope = z.infer<typeof apiScopeSchema>;
@@ -286,6 +292,68 @@ export const sessionSummarySchema = z.object({
 });
 export type SessionSummary = z.infer<typeof sessionSummarySchema>;
 
+// --- Co-pilot hook-gate approvals (FR-13 / AR-17; Story 2.5) ----------------
+// When the session's Coding-Agent fires a `PreToolUse` hook for a gated tool
+// call (MCP + Bash/Edit/Write by default) and no always-allow rule matches, the
+// session goes `blocked` and the operator approves/denies inline in the terminal
+// (UX-DR6). The decision is a REST mutation; the result reconciles via the
+// `session.approval.*` WS events (UX-DR20).
+
+/** A hook-gate approval's lifecycle state. */
+export const approvalStatusSchema = z.enum(['pending', 'approved', 'denied', 'expired']);
+export type ApprovalStatus = z.infer<typeof approvalStatusSchema>;
+
+/**
+ * Bounds on the agent-supplied gate strings (Story 2.5 review). The agent's
+ * `describeTool` populates these host-side (AR-24) and they flow into a persisted
+ * DB row + the inline browser prompt — cap them generously (a real command / path /
+ * canonical-JSON input fits) but never unbounded. Home is `api` (the lowest layer
+ * `mcp` and `events` both already import from — avoids an import cycle); the agent
+ * truncates to these so a legit-but-huge value is bounded, not fail-closed-rejected.
+ */
+export const APPROVAL_TOOL_NAME_MAX = 256;
+export const APPROVAL_TOOL_SUMMARY_MAX = 8_192;
+export const APPROVAL_RULE_SIGNATURE_MAX = 8_192;
+/** Max decision reason — matches the MCP `resolveApproval` arg cap. */
+export const APPROVAL_REASON_MAX = 500;
+
+/**
+ * POST /api/v1/sessions/{sessionId}/approvals/{approvalId} — the operator's
+ * decision. `scope: 'always'` on an approve records an always-allow rule so
+ * matching future calls auto-approve without re-prompting (AC3); `once` is a
+ * one-off. A deny is always one-off — `scope: 'always'` with `deny` is rejected as
+ * contradictory rather than silently ignored.
+ */
+export const resolveApprovalRequestSchema = z
+  .object({
+    decision: z.enum(['approve', 'deny']),
+    scope: z.enum(['once', 'always']),
+  })
+  .refine((v) => !(v.decision === 'deny' && v.scope === 'always'), {
+    message: 'a deny is always one-off — scope:always is only valid with approve',
+    path: ['scope'],
+  });
+export type ResolveApprovalRequest = z.infer<typeof resolveApprovalRequestSchema>;
+
+/**
+ * GET …/approvals (and the POST result) — a hook-gate approval. `toolSummary` is
+ * the human one-liner shown inline (e.g. `` Bash: `npm test` ``). `scope`/`reason`
+ * /`resolvedAt` are null until the gate is resolved; a denied/expired row keeps
+ * the denial visible in the session (AC4).
+ */
+export const sessionApprovalSummarySchema = z.object({
+  id: approvalIdSchema,
+  sessionId: sessionIdSchema,
+  toolName: z.string().max(APPROVAL_TOOL_NAME_MAX),
+  toolSummary: z.string().max(APPROVAL_TOOL_SUMMARY_MAX),
+  status: approvalStatusSchema,
+  scope: z.enum(['once', 'always']).nullable(),
+  reason: z.string().max(APPROVAL_REASON_MAX).nullable(),
+  requestedAt: z.iso.datetime(),
+  resolvedAt: z.iso.datetime().nullable(),
+});
+export type SessionApprovalSummary = z.infer<typeof sessionApprovalSummarySchema>;
+
 /**
  * Registry of named API schemas. Each entry becomes a
  * `components.schemas.<Name>` in the generated OpenAPI document. Order here is
@@ -309,6 +377,8 @@ export const apiSchemas = {
   ProjectSummary: projectSummarySchema,
   SessionSpawnRequest: sessionSpawnRequestSchema,
   SessionSummary: sessionSummarySchema,
+  ResolveApprovalRequest: resolveApprovalRequestSchema,
+  SessionApprovalSummary: sessionApprovalSummarySchema,
 } as const;
 
 export type ApiSchemaName = keyof typeof apiSchemas;
