@@ -104,6 +104,69 @@ export class HostsService {
   }
 
   /**
+   * Mark a host reachable because a Per-Host Agent registered (FR-4, AC4; Story
+   * 2.1). Records the connection's `agt_` id and stamps `lastSeenAt`. Writes the
+   * Story-1.6 columns that were read-only until an Agent connected. Callers
+   * (AgentsService) validate host ownership via {@link get} BEFORE calling this,
+   * so the update is keyed by id alone.
+   */
+  async markReachable(hostId: string, agentId: string): Promise<HostSummary> {
+    try {
+      const row = await this.prisma.client.host.update({
+        where: { id: hostId },
+        data: { reachability: 'reachable', agentId, lastSeenAt: new Date() },
+      });
+      return toSummary(row);
+    } catch (err) {
+      // The host can be deleted between the caller's ownership `get()` and this
+      // write (TOCTOU). Surface it as a 404 the gateway can close on, never a 500.
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+        throw new NotFoundException(problem(404, 'Not Found', 'No such host.'));
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Mark a host unreachable because its Agent channel dropped (NFR-5; Story 2.1).
+   * **Compare-and-set on `agentId`**: only the connection that currently owns the
+   * host may flip it, so a stale teardown from an old socket can never down a host
+   * a newer connection just re-registered (reconnect-churn flap). Clears `agentId`
+   * but preserves `lastSeenAt`. Returns the updated summary, or `null` when the
+   * write was a no-op (a newer agent owns the host, or it was deleted mid-session).
+   */
+  async markUnreachable(hostId: string, agentId: string): Promise<HostSummary | null> {
+    const current = await this.prisma.client.host.findFirst({ where: { id: hostId } });
+    if (!current || current.agentId !== agentId) return null; // stale connection or gone
+    try {
+      const row = await this.prisma.client.host.update({
+        where: { id: hostId },
+        data: { reachability: 'unreachable', agentId: null },
+      });
+      return toSummary(row);
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') return null;
+      throw err;
+    }
+  }
+
+  /** Bump `lastSeenAt` on a health tick without changing reachability (Story 2.1). */
+  async recordHealthTick(hostId: string): Promise<void> {
+    try {
+      await this.prisma.client.host.update({
+        where: { id: hostId },
+        data: { lastSeenAt: new Date() },
+      });
+    } catch (err) {
+      // A host deleted mid-session is a no-op tick, NOT an error — never let it
+      // surface as an unhandled rejection that the poll loop would misread as
+      // "agent unhealthy".
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') return;
+      throw err;
+    }
+  }
+
+  /**
    * Deregister a host. Refuses (409) if the host is bound to any project — the
    * operator must unbind first so a project never dangles a missing host
    * (mirrors the DB `onDelete: Restrict`). 404 if the host is unknown.

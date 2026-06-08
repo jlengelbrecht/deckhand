@@ -2,6 +2,8 @@
 // Event names follow `domain.entity.action`. Every event ships inside the
 // versioned envelope `{ type, version, ts, data }`. Defined once here.
 import { z } from 'zod';
+import { agentIdSchema, hostIdSchema } from '../ids.js';
+import { hostReachabilitySchema } from '../api/index.js';
 
 export const WS_EVENT_NAMES = [
   'session.status.changed',
@@ -11,6 +13,10 @@ export const WS_EVENT_NAMES = [
   'decision.flagged',
   'budget.exceeded',
   'run.ended',
+  // A Per-Host Agent connected/disconnected, flipping a host's reachability in
+  // the registry (FR-4, AC4; Story 2.1). Drives the Settings Registry state pill
+  // live (UX-DR3/UX-DR20).
+  'host.reachability.changed',
 ] as const;
 
 export type WsEventName = (typeof WS_EVENT_NAMES)[number];
@@ -38,6 +44,21 @@ export interface EventEnvelope<T = unknown> {
   ts: string;
   data: T;
 }
+
+/**
+ * Payload of `host.reachability.changed` (Story 2.1). Emitted when an Agent
+ * registers (→ `reachable`) or its channel drops (→ `unreachable`). `agentId` is
+ * the `agt_` id of the connection that triggered the change (null when a
+ * disconnect leaves the host with no Agent); `lastSeenAt` is the registry's
+ * last-contact timestamp at the moment of the change.
+ */
+export const hostReachabilityChangedSchema = z.object({
+  hostId: hostIdSchema,
+  reachability: hostReachabilitySchema,
+  agentId: agentIdSchema.nullable(),
+  lastSeenAt: z.iso.datetime().nullable(),
+});
+export type HostReachabilityChanged = z.infer<typeof hostReachabilityChangedSchema>;
 
 // --- WS control frames (FR-9/AR-4; Story 1.5) -------------------------------
 // The secure WS surface sends control frames — a `connection.ack` after a

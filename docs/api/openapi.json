@@ -9,7 +9,8 @@
           "hosts:read",
           "hosts:write",
           "projects:read",
-          "projects:write"
+          "projects:write",
+          "agents:connect"
         ],
         "type": "string"
       },
@@ -348,7 +349,8 @@
                 "hosts:read",
                 "hosts:write",
                 "projects:read",
-                "projects:write"
+                "projects:write",
+                "agents:connect"
               ],
               "type": "string"
             },
@@ -385,7 +387,8 @@
                 "hosts:read",
                 "hosts:write",
                 "projects:read",
-                "projects:write"
+                "projects:write",
+                "agents:connect"
               ],
               "type": "string"
             },
@@ -451,7 +454,8 @@
                 "hosts:read",
                 "hosts:write",
                 "projects:read",
-                "projects:write"
+                "projects:write",
+                "agents:connect"
               ],
               "type": "string"
             },

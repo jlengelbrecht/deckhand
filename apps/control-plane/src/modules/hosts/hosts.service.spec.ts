@@ -67,6 +67,19 @@ function fakePrisma(joins: JoinRow[] = []): { service: PrismaService; hosts: Hos
       }
       return Promise.resolve(list);
     },
+    update: ({
+      where,
+      data,
+    }: {
+      where: { id: string };
+      data: Partial<Pick<HostRow, 'reachability' | 'agentId' | 'lastSeenAt'>>;
+    }) => {
+      const row = hosts.find((h) => h.id === where.id);
+      if (!row) return Promise.reject(new Error('record not found'));
+      clock += 1;
+      Object.assign(row, data, { updatedAt: new Date(clock * 1000) });
+      return Promise.resolve(row);
+    },
     delete: ({ where }: { where: { id: string } }) => {
       const i = hosts.findIndex((h) => h.id === where.id);
       const [removed] = hosts.splice(i, 1);
@@ -173,6 +186,111 @@ describe('HostsService (Story 1.6)', () => {
     const { service: audit } = fakeAudit();
     const svc = new HostsService(prisma, audit);
     await expect(svc.remove(OP, 'host_missing')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('markReachable records the agent id + lastSeenAt and flips reachability (Story 2.1)', async () => {
+    const { service: prisma } = fakePrisma();
+    const { service: audit } = fakeAudit();
+    const svc = new HostsService(prisma, audit);
+    const h = await svc.create(OP, { name: 'dev-vm-1', address: '10.0.0.5' });
+    expect(h.reachability).toBe('unknown');
+
+    const agentId = 'agt_01JABCDEFGHJKMNPQRSTVWXYZ0';
+    const updated = await svc.markReachable(h.id, agentId);
+
+    expect(updated.reachability).toBe('reachable');
+    expect(updated.agentId).toBe(agentId);
+    expect(updated.lastSeenAt).not.toBeNull();
+  });
+
+  it('markUnreachable clears the agent id but preserves lastSeenAt (Story 2.1)', async () => {
+    const { service: prisma } = fakePrisma();
+    const { service: audit } = fakeAudit();
+    const svc = new HostsService(prisma, audit);
+    const h = await svc.create(OP, { name: 'dev-vm-1', address: '10.0.0.5' });
+    const agentId = 'agt_01JABCDEFGHJKMNPQRSTVWXYZ0';
+    const reachable = await svc.markReachable(h.id, agentId);
+
+    const down = await svc.markUnreachable(h.id, agentId);
+
+    expect(down).not.toBeNull();
+    expect(down?.reachability).toBe('unreachable');
+    expect(down?.agentId).toBeNull();
+    expect(down?.lastSeenAt).toBe(reachable.lastSeenAt); // last-contact preserved
+  });
+
+  it('markUnreachable is a no-op (null) when a newer agent owns the host (CAS, Story 2.1)', async () => {
+    // Reconnect churn: an old connection's teardown must not down a host that a
+    // newer connection just re-registered under a different agent id.
+    const { service: prisma } = fakePrisma();
+    const { service: audit } = fakeAudit();
+    const svc = new HostsService(prisma, audit);
+    const h = await svc.create(OP, { name: 'dev-vm-1', address: '10.0.0.5' });
+    await svc.markReachable(h.id, 'agt_NEWconnection00000000000');
+
+    const stale = await svc.markUnreachable(h.id, 'agt_OLDconnection00000000000');
+
+    expect(stale).toBeNull(); // stale teardown ignored
+    const current = await svc.get(OP, h.id);
+    expect(current.reachability).toBe('reachable'); // newer connection preserved
+    expect(current.agentId).toBe('agt_NEWconnection00000000000');
+  });
+
+  it('markReachable maps a host deleted mid-session to 404, not 500 (P2025 backstop)', async () => {
+    const prisma = {
+      client: {
+        host: {
+          update: () =>
+            Promise.reject(
+              new Prisma.PrismaClientKnownRequestError('Record to update not found', {
+                code: 'P2025',
+                clientVersion: 'test',
+              }),
+            ),
+        },
+      },
+    } as unknown as PrismaService;
+    const { service: audit } = fakeAudit();
+    const svc = new HostsService(prisma, audit);
+
+    await expect(svc.markReachable('host_gone', 'agt_x')).rejects.toBeInstanceOf(NotFoundException);
+  });
+
+  it('recordHealthTick swallows a host deleted mid-session (P2025 is a no-op, not a throw)', async () => {
+    const prisma = {
+      client: {
+        host: {
+          update: () =>
+            Promise.reject(
+              new Prisma.PrismaClientKnownRequestError('Record to update not found', {
+                code: 'P2025',
+                clientVersion: 'test',
+              }),
+            ),
+        },
+      },
+    } as unknown as PrismaService;
+    const { service: audit } = fakeAudit();
+    const svc = new HostsService(prisma, audit);
+
+    await expect(svc.recordHealthTick('host_gone')).resolves.toBeUndefined();
+  });
+
+  it('recordHealthTick bumps lastSeenAt without changing reachability (Story 2.1)', async () => {
+    const { service: prisma } = fakePrisma();
+    const { service: audit } = fakeAudit();
+    const svc = new HostsService(prisma, audit);
+    const h = await svc.create(OP, { name: 'dev-vm-1', address: '10.0.0.5' });
+    const agentId = 'agt_01JABCDEFGHJKMNPQRSTVWXYZ0';
+    await svc.markReachable(h.id, agentId);
+
+    await svc.recordHealthTick(h.id);
+    const after = await svc.get(OP, h.id);
+
+    // A tick refreshes lastSeenAt but leaves reachability + agentId untouched.
+    expect(after.reachability).toBe('reachable');
+    expect(after.agentId).toBe(agentId);
+    expect(after.lastSeenAt).not.toBeNull();
   });
 
   it('maps a concurrent duplicate-name constraint violation to 409, not 500 (P2002 backstop)', async () => {

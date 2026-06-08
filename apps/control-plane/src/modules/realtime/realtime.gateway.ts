@@ -7,6 +7,7 @@ import {
   WS_CONTROL_ACK,
   WS_CONTROL_ERROR,
   type WsEnvelope,
+  type WsEventName,
 } from '@deckhand/contracts';
 import { SESSION_COOKIE } from '../../common/cookies.js';
 import { extractBearer, type Principal } from '../../common/principal.js';
@@ -16,6 +17,7 @@ import { SessionService } from '../auth/session.service.js';
 
 const WS_VERSION = 1;
 const WS_CLOSE_UNAUTHORIZED = 4401;
+const WS_READY_OPEN = 1; // ws.WebSocket.OPEN
 
 /**
  * The secure WebSocket surface (FR-9/AR-4, AC1). Mounted at `/api/v1/ws`, it
@@ -31,11 +33,42 @@ const WS_CLOSE_UNAUTHORIZED = 4401;
 @WebSocketGateway({ path: '/api/v1/ws' })
 export class RealtimeGateway implements OnGatewayConnection {
   private readonly logger = new Logger('RealtimeGateway');
+  /** Authenticated, acked browser sockets that receive domain-event broadcasts. */
+  private readonly clients = new Set<WebSocket>();
 
   constructor(
     private readonly sessions: SessionService,
     private readonly tokens: ApiTokenService,
   ) {}
+
+  /**
+   * Fan a versioned FR-32 domain event out to every connected browser client
+   * (single-pane live updates, UX-DR3/UX-DR20). Owning modules call this — e.g.
+   * AgentsService emits `host.reachability.changed` when a host flips
+   * reachable/unreachable so the Settings Registry state pill updates without a
+   * refresh. Closed/closing sockets are skipped and pruned lazily.
+   */
+  broadcast(type: WsEventName, data: unknown): void {
+    const payload = JSON.stringify({
+      type,
+      version: WS_VERSION,
+      ts: new Date().toISOString(),
+      data,
+    } satisfies WsEnvelope);
+    for (const client of this.clients) {
+      if (client.readyState !== WS_READY_OPEN) {
+        this.clients.delete(client);
+        continue;
+      }
+      try {
+        client.send(payload);
+      } catch {
+        // A socket that errors between the readyState check and send() throws
+        // synchronously; prune it but never let it starve the other clients.
+        this.clients.delete(client);
+      }
+    }
+  }
 
   async handleConnection(client: WebSocket, request: IncomingMessage): Promise<void> {
     const principal = await this.authenticate(request);
@@ -58,6 +91,11 @@ export class RealtimeGateway implements OnGatewayConnection {
 
     const ack: ConnectionAck = { principalKind: principal.kind, scopes: principal.scopes };
     this.send(client, WS_CONTROL_ACK, ack);
+
+    // Register for domain-event broadcasts (e.g. host.reachability.changed) and
+    // prune on disconnect.
+    this.clients.add(client);
+    client.on('close', () => this.clients.delete(client));
 
     // Minimal bidirectional liveness — prove the channel both ways. Domain
     // streams are added by their owning modules later.

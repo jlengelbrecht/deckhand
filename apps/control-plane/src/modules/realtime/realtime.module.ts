@@ -10,5 +10,8 @@ import { RealtimeGateway } from './realtime.gateway.js';
 @Module({
   imports: [AuthModule],
   providers: [RealtimeGateway],
+  // Exported so owning modules (e.g. AgentsModule, Story 2.1) can broadcast their
+  // domain events to connected browser clients.
+  exports: [RealtimeGateway],
 })
 export class RealtimeModule {}

@@ -1,0 +1,72 @@
+import { describe, expect, it } from 'vitest';
+import { id } from '../ids.js';
+import {
+  MCP_TOOLS,
+  MCP_TOOL_CONTRACTS,
+  mcpReportHealth,
+  mcpSpawnSession,
+} from './index.js';
+
+describe('MCP tool contracts (Story 2.1)', () => {
+  it('lists reportHealth alongside the still-stubbed session/gate/terminal tools', () => {
+    expect(MCP_TOOLS).toContain('reportHealth');
+    expect(MCP_TOOLS).toContain('spawnSession');
+    expect(MCP_TOOLS).toContain('runGate');
+    expect(MCP_TOOLS).toContain('openTerminalStream');
+    // Every listed tool has a contract, and no contract escapes the list (AC5:
+    // the tool vocabulary IS the complete capability surface).
+    expect(Object.keys(MCP_TOOL_CONTRACTS).sort()).toEqual([...MCP_TOOLS].sort());
+  });
+
+  it('exposes no arbitrary-command primitive (NFR-1 trust edge, AC5)', () => {
+    for (const name of MCP_TOOLS) {
+      expect(name).not.toMatch(/exec|shell|eval|spawn(?!Session)|command|sh\b/i);
+    }
+  });
+
+  describe('reportHealth — registration + health', () => {
+    it('accepts an empty args object and an optional ISO `at`', () => {
+      expect(mcpReportHealth.args.parse({})).toEqual({});
+      const at = '2026-06-07T12:00:00.000Z';
+      expect(mcpReportHealth.args.parse({ at })).toEqual({ at });
+      expect(mcpReportHealth.args.safeParse({ at: 'not-a-date' }).success).toBe(false);
+    });
+
+    it('validates a well-formed result and brands the hostId', () => {
+      const result = {
+        hostId: id.host.generate(),
+        agentVersion: '0.0.0',
+        reachability: 'reachable' as const,
+        uptimeSec: 12,
+      };
+      expect(mcpReportHealth.result.parse(result)).toEqual(result);
+    });
+
+    it('rejects a result whose hostId is not a host_ ULID', () => {
+      const result = {
+        hostId: id.session.generate(),
+        agentVersion: '0.0.0',
+        reachability: 'reachable' as const,
+        uptimeSec: 1,
+      };
+      expect(mcpReportHealth.result.safeParse(result).success).toBe(false);
+    });
+
+    it('rejects an unknown reachability and a negative uptime', () => {
+      const base = { hostId: id.host.generate(), agentVersion: '1', uptimeSec: 1 };
+      expect(mcpReportHealth.result.safeParse({ ...base, reachability: 'flaky' }).success).toBe(false);
+      expect(
+        mcpReportHealth.result.safeParse({ ...base, reachability: 'reachable', uptimeSec: -1 }).success,
+      ).toBe(false);
+    });
+  });
+
+  it('brands spawnSession ids so a wrong-domain id is rejected', () => {
+    expect(
+      mcpSpawnSession.args.safeParse({ projectId: id.project.generate(), mode: 'normal' }).success,
+    ).toBe(true);
+    expect(
+      mcpSpawnSession.args.safeParse({ projectId: id.host.generate(), mode: 'normal' }).success,
+    ).toBe(false);
+  });
+});

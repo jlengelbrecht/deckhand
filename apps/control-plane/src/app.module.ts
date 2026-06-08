@@ -7,6 +7,7 @@ import { ConfigModule } from './config/config.module.js';
 import type { Env } from './config/env.js';
 import { DbModule } from './db/db.module.js';
 import { DatabaseHealthService } from './health/db.health.js';
+import { AgentsModule } from './modules/agents/agents.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
 import { HostsModule } from './modules/hosts/hosts.module.js';
 import { ProjectsModule } from './modules/projects/projects.module.js';
@@ -31,6 +32,7 @@ export class AppModule {
         HostsModule,
         ProjectsModule,
         RealtimeModule,
+        AgentsModule,
       ],
       controllers: [AppController],
       providers: [

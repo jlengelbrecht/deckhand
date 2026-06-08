@@ -1,0 +1,105 @@
+// Runtime environment configuration for the Per-Host Agent (FR-4, NFR-2).
+//
+// Mirrors the Control Plane's env loader: a pure Zod validation that NEVER exits
+// the process (so it is unit-testable) plus a fail-fast `loadEnvOrExit` used at
+// boot. A missing/malformed required variable names the offending variable and
+// exits 1 rather than dialling out half-configured. The bearer token is a secret
+// — its VALUE is never echoed in any error message (only the variable name).
+import { z } from 'zod';
+import { hostIdSchema } from '@deckhand/contracts';
+
+const envSchema = z.object({
+  // Required: the Control Plane's outbound MCP endpoint, e.g.
+  // `wss://deckhand.example/api/v1/agents/connect`. Must be a ws(s) URL — the
+  // Agent dials OUT here and opens no inbound port (AR-7, AC2).
+  CONTROL_PLANE_WS_URL: z
+    .string({ message: 'CONTROL_PLANE_WS_URL is required (a ws:// or wss:// URL)' })
+    .min(1, 'CONTROL_PLANE_WS_URL is required (a ws:// or wss:// URL)')
+    .refine(
+      (v) => {
+        // A real parse (not just a scheme prefix) so `wss://` with no host is
+        // rejected here rather than throwing at dial time.
+        try {
+          const u = new URL(v);
+          return (u.protocol === 'ws:' || u.protocol === 'wss:') && u.host.length > 0;
+        } catch {
+          return false;
+        }
+      },
+      { message: 'CONTROL_PLANE_WS_URL must be a ws:// or wss:// URL' },
+    ),
+  // Required: the opaque `dk_…` scoped token (scope `agents:connect`). Presented
+  // in the upgrade `Authorization` header. SECRET — never logged or echoed.
+  DECKHAND_AGENT_TOKEN: z
+    .string({ message: 'DECKHAND_AGENT_TOKEN is required (a dk_ scoped token)' })
+    .min(1, 'DECKHAND_AGENT_TOKEN is required (a dk_ scoped token)')
+    .refine((v) => v.startsWith('dk_'), {
+      message: 'DECKHAND_AGENT_TOKEN must be a dk_ scoped token',
+    }),
+  // Required: the registered host this Agent claims to be (`host_…` ULID). The
+  // Control Plane validates it against the token owner before registering (AC3).
+  DECKHAND_HOST_ID: hostIdSchema,
+  // Optional: log verbosity. Defaults to `info`.
+  AGENT_LOG_LEVEL: z
+    .enum(['debug', 'info', 'warn', 'error'], {
+      message: 'AGENT_LOG_LEVEL must be one of: debug, info, warn, error',
+    })
+    .default('info'),
+});
+
+/** Validated, camelCase Agent configuration. */
+export interface AgentEnv {
+  controlPlaneWsUrl: string;
+  /** The `dk_…` scoped bearer token. SECRET — never log this. */
+  agentToken: string;
+  hostId: string;
+  logLevel: 'debug' | 'info' | 'warn' | 'error';
+}
+
+export type ValidateEnvResult =
+  | { success: true; env: AgentEnv }
+  | { success: false; message: string };
+
+/**
+ * Validate the given environment source (defaults to `process.env`). Pure — it
+ * never exits — so it is unit-testable. Returns either the parsed {@link AgentEnv}
+ * or a human-readable message naming each offending variable. No secret VALUES
+ * are echoed (only variable names + generic messages).
+ */
+export function validateEnv(source: Record<string, unknown> = process.env): ValidateEnvResult {
+  const parsed = envSchema.safeParse(source);
+  if (parsed.success) {
+    return {
+      success: true,
+      env: {
+        controlPlaneWsUrl: parsed.data.CONTROL_PLANE_WS_URL,
+        agentToken: parsed.data.DECKHAND_AGENT_TOKEN,
+        hostId: parsed.data.DECKHAND_HOST_ID,
+        logLevel: parsed.data.AGENT_LOG_LEVEL,
+      },
+    };
+  }
+
+  const lines = parsed.error.issues.map((issue) => {
+    const name = issue.path.length > 0 ? issue.path.join('.') : '(root)';
+    return `  - ${name}: ${issue.message}`;
+  });
+  return {
+    success: false,
+    message: `Invalid agent environment configuration:\n${lines.join('\n')}`,
+  };
+}
+
+/**
+ * Validate the environment or terminate the process. Used at boot so the Agent
+ * never dials out half-configured (NFR-2). On failure it prints the naming
+ * message to stderr and exits non-zero.
+ */
+export function loadEnvOrExit(source: Record<string, unknown> = process.env): AgentEnv {
+  const result = validateEnv(source);
+  if (!result.success) {
+    console.error(result.message);
+    process.exit(1);
+  }
+  return result.env;
+}

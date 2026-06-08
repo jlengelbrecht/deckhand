@@ -11,9 +11,13 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@deckhand/contracts": "workspace:*"
+    "@deckhand/contracts": "workspace:*",
+    "@modelcontextprotocol/sdk": "^1.29",
+    "ws": "^8.18",
+    "zod": "^4"
   },
   "devDependencies": {
-    "@deckhand/config": "workspace:*"
+    "@deckhand/config": "workspace:*",
+    "@types/ws": "^8.5"
   }
 }

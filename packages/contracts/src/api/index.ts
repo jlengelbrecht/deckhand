@@ -4,6 +4,13 @@
 // Story 1.1 ships the minimal set needed to make the pipeline + drift gate real;
 // the full surface lands with the Secure API (Story 1.5).
 import { z } from 'zod';
+import {
+  agentIdSchema,
+  hostIdSchema,
+  operatorIdSchema,
+  projectIdSchema,
+  tokenIdSchema,
+} from '../ids.js';
 
 /** Liveness/readiness payload for GET /health. */
 export const healthSchema = z.object({
@@ -37,7 +44,7 @@ export const authSessionSchema = z.object({
   setupRequired: z.boolean(),
   operator: z
     .object({
-      id: z.string(),
+      id: operatorIdSchema,
       email: z.string(),
     })
     .nullable(),
@@ -90,6 +97,9 @@ export const API_SCOPES = [
   'hosts:write',
   'projects:read',
   'projects:write',
+  // A Per-Host Agent presents a token scoped to exactly this to open its
+  // outbound MCP channel (FR-4, AC2; Story 2.1). Carries no REST authority.
+  'agents:connect',
 ] as const;
 export const apiScopeSchema = z.enum(API_SCOPES);
 export type ApiScope = z.infer<typeof apiScopeSchema>;
@@ -109,7 +119,7 @@ export type TokenIssueRequest = z.infer<typeof tokenIssueRequestSchema>;
  * at rest only its SHA-256 hash is stored and it is never returned again.
  */
 export const tokenIssuedSchema = z.object({
-  id: z.string(),
+  id: tokenIdSchema,
   name: z.string(),
   scopes: z.array(apiScopeSchema),
   token: z.string(),
@@ -119,7 +129,7 @@ export type TokenIssued = z.infer<typeof tokenIssuedSchema>;
 
 /** GET /api/v1/tokens — token metadata; NEVER includes the secret/hash. */
 export const tokenSummarySchema = z.object({
-  id: z.string(),
+  id: tokenIdSchema,
   name: z.string(),
   scopes: z.array(apiScopeSchema),
   createdAt: z.iso.datetime(),
@@ -135,9 +145,9 @@ export type TokenSummary = z.infer<typeof tokenSummarySchema>;
  */
 export const identityResponseSchema = z.object({
   principalKind: principalKindSchema,
-  operatorId: z.string(),
+  operatorId: operatorIdSchema,
   scopes: z.array(z.string()),
-  tokenId: z.string().nullable(),
+  tokenId: tokenIdSchema.nullable(),
 });
 export type IdentityResponse = z.infer<typeof identityResponseSchema>;
 
@@ -162,11 +172,11 @@ export type HostCreateRequest = z.infer<typeof hostCreateRequestSchema>;
 
 /** GET /api/v1/hosts — a registered host. `agentId`/`lastSeenAt` land in Epic 2. */
 export const hostSummarySchema = z.object({
-  id: z.string(),
+  id: hostIdSchema,
   name: z.string(),
   address: z.string(),
   reachability: hostReachabilitySchema,
-  agentId: z.string().nullable(),
+  agentId: agentIdSchema.nullable(),
   lastSeenAt: z.iso.datetime().nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
@@ -183,7 +193,7 @@ export const projectCreateRequestSchema = z.object({
   repoUrl: z.string().trim().min(1).max(500),
   framework: projectFrameworkSchema,
   hostIds: z
-    .array(z.string())
+    .array(hostIdSchema)
     .min(1)
     .refine((h) => new Set(h).size === h.length, { message: 'hostIds must be unique' }),
 });
@@ -191,11 +201,11 @@ export type ProjectCreateRequest = z.infer<typeof projectCreateRequestSchema>;
 
 /** GET /api/v1/projects — a registered project with its bound host ids. */
 export const projectSummarySchema = z.object({
-  id: z.string(),
+  id: projectIdSchema,
   name: z.string(),
   repoUrl: z.string(),
   framework: projectFrameworkSchema,
-  hostIds: z.array(z.string()),
+  hostIds: z.array(hostIdSchema),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });

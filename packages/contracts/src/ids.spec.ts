@@ -1,11 +1,20 @@
 import { describe, expect, it } from 'vitest';
-import { ID_PREFIXES, id } from './ids.js';
+import {
+  ID_PREFIXES,
+  agentIdSchema,
+  hostIdSchema,
+  id,
+  projectIdSchema,
+  sessionIdSchema,
+  tokenIdSchema,
+} from './ids.js';
 
 describe('prefixed-ULID id helpers', () => {
   const domains = Object.keys(ID_PREFIXES) as Array<keyof typeof ID_PREFIXES>;
 
   it('exposes a factory for every required domain', () => {
     expect(domains.sort()).toEqual([
+      'agent',
       'card',
       'decision',
       'host',
@@ -63,4 +72,33 @@ describe('prefixed-ULID id helpers', () => {
     expect(id.operator.is(token)).toBe(false);
     expect(id.token.is(id.session.generate())).toBe(false);
   });
+
+  it('mints agent ids with the agt_ prefix (FR-4 Per-Host Agent)', () => {
+    const agent = id.agent.generate();
+    expect(agent.startsWith('agt_')).toBe(true);
+    expect(id.agent.is(agent)).toBe(true);
+    expect(id.host.is(agent)).toBe(false);
+  });
+});
+
+// Branded id Zod schemas (resolves the Story 1.1 deferred item) — wire-facing id
+// fields validate prefix + ULID body, and reject a malformed or wrong-domain id.
+describe('branded id Zod schemas', () => {
+  const cases = [
+    { name: 'host', schema: hostIdSchema, good: id.host.generate(), bad: id.session.generate() },
+    { name: 'session', schema: sessionIdSchema, good: id.session.generate(), bad: id.host.generate() },
+    { name: 'project', schema: projectIdSchema, good: id.project.generate(), bad: id.host.generate() },
+    { name: 'agent', schema: agentIdSchema, good: id.agent.generate(), bad: id.host.generate() },
+    { name: 'token', schema: tokenIdSchema, good: id.token.generate(), bad: id.operator.generate() },
+  ] as const;
+
+  for (const { name, schema, good, bad } of cases) {
+    it(`${name}IdSchema accepts a well-formed id and rejects wrong-domain/garbage`, () => {
+      expect(schema.parse(good)).toBe(good);
+      expect(schema.safeParse(bad).success).toBe(false);
+      expect(schema.safeParse('not-an-id').success).toBe(false);
+      expect(schema.safeParse(`${name}_short`).success).toBe(false);
+      expect(schema.safeParse(42).success).toBe(false);
+    });
+  }
 });

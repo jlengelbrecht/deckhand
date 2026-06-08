@@ -1,11 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { z } from 'zod';
+import { id } from '../ids.js';
 import {
   WS_CONTROL_ACK,
   WS_CONTROL_ERROR,
   WS_EVENT_NAMES,
   connectionAckSchema,
   eventEnvelopeSchema,
+  hostReachabilityChangedSchema,
   wsEnvelopeSchema,
 } from './index.js';
 
@@ -43,10 +45,60 @@ describe('WS event envelope', () => {
     ).toThrow();
   });
 
-  it('exposes all seven FR-32 event names', () => {
-    expect(WS_EVENT_NAMES).toHaveLength(7);
+  it('exposes the FR-32 event names plus the Story 2.1 reachability event', () => {
+    expect(WS_EVENT_NAMES).toHaveLength(8);
     expect(WS_EVENT_NAMES).toContain('decision.flagged');
     expect(WS_EVENT_NAMES).toContain('budget.exceeded');
+    expect(WS_EVENT_NAMES).toContain('host.reachability.changed');
+  });
+});
+
+describe('host.reachability.changed payload (Story 2.1)', () => {
+  const hostId = id.host.generate();
+  const agentId = id.agent.generate();
+
+  it('accepts a reachable transition carrying the agt_ id', () => {
+    const data = {
+      hostId,
+      reachability: 'reachable' as const,
+      agentId,
+      lastSeenAt: '2026-06-07T12:00:00.000Z',
+    };
+    expect(hostReachabilityChangedSchema.parse(data)).toEqual(data);
+  });
+
+  it('accepts an unreachable transition with a null agentId/lastSeenAt', () => {
+    const data = { hostId, reachability: 'unreachable' as const, agentId: null, lastSeenAt: null };
+    expect(hostReachabilityChangedSchema.parse(data)).toEqual(data);
+  });
+
+  it('rides the versioned event envelope under its event name', () => {
+    const envelope = eventEnvelopeSchema(hostReachabilityChangedSchema).parse({
+      type: 'host.reachability.changed',
+      version: 1,
+      ts: '2026-06-07T12:00:00.000Z',
+      data: { hostId, reachability: 'reachable', agentId, lastSeenAt: '2026-06-07T12:00:00.000Z' },
+    });
+    expect(envelope.data.hostId).toBe(hostId);
+  });
+
+  it('rejects a wrong-domain hostId and an unknown reachability', () => {
+    expect(
+      hostReachabilityChangedSchema.safeParse({
+        hostId: id.session.generate(),
+        reachability: 'reachable',
+        agentId,
+        lastSeenAt: null,
+      }).success,
+    ).toBe(false);
+    expect(
+      hostReachabilityChangedSchema.safeParse({
+        hostId,
+        reachability: 'maybe',
+        agentId,
+        lastSeenAt: null,
+      }).success,
+    ).toBe(false);
   });
 });
 
