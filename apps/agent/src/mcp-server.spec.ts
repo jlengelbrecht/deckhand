@@ -1,8 +1,15 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { ChildProcess } from 'node:child_process';
-import { id, mcpReportHealth, mcpSpawnSession } from '@deckhand/contracts';
-import { AGENT_VERSION, buildAgentMcpServer, buildHealthReport, runSpawnSession } from './mcp-server.js';
-import { SessionSpawner, type SpawnFn } from './session-spawner.js';
+import { id, mcpListSessions, mcpReportHealth, mcpSpawnSession, mcpTerminateSession } from '@deckhand/contracts';
+import {
+  AGENT_VERSION,
+  buildAgentMcpServer,
+  buildHealthReport,
+  runListSessions,
+  runSpawnSession,
+  runTerminateSession,
+} from './mcp-server.js';
+import { SessionSpawner, type KillFn, type SpawnFn } from './session-spawner.js';
 
 describe('agent MCP server (Story 2.1)', () => {
   const hostId = id.host.generate();
@@ -68,6 +75,49 @@ describe('agent MCP server (Story 2.1)', () => {
 
       expect(out.isError).toBe(true);
       expect(out.content[0]?.text).toMatch(/spawnSession failed/);
+    });
+  });
+
+  describe('runTerminateSession + runListSessions (Story 2.3)', () => {
+    const makeSpawner = (kill: KillFn) =>
+      new SessionSpawner({
+        workspaceRoot: '/work',
+        codingAgentCmd: 'claude',
+        skipPermissionsFlag: '--dangerously-skip-permissions',
+        spawn: vi.fn(() => ({ pid: 4242, once: vi.fn() })) as unknown as SpawnFn,
+        mkdir: vi.fn(),
+        now: () => new Date('2026-06-07T12:00:00.000Z'),
+        kill,
+      });
+
+    it('terminate returns the contract result via the injected spawner', () => {
+      const sessionId = id.session.generate();
+      const spawner = makeSpawner(vi.fn());
+      spawner.spawn({ sessionId, projectId: id.project.generate(), mode: 'normal' });
+
+      const out = runTerminateSession(spawner, { sessionId });
+
+      expect('isError' in out).toBe(false);
+      expect(() => mcpTerminateSession.result.parse(out.structuredContent)).not.toThrow();
+      expect(out.structuredContent).toEqual({ exitedAt: '2026-06-07T12:00:00.000Z', exitCode: null });
+    });
+
+    it('terminate surfaces an unknown session as a typed isError result', () => {
+      const spawner = makeSpawner(vi.fn());
+      const out = runTerminateSession(spawner, { sessionId: id.session.generate() });
+      expect(out.isError).toBe(true);
+      expect(out.content[0]?.text).toMatch(/terminateSession failed/);
+    });
+
+    it('listSessions returns the tracked ids in the contract shape', () => {
+      const sessionId = id.session.generate();
+      const spawner = makeSpawner(vi.fn());
+      spawner.spawn({ sessionId, projectId: id.project.generate(), mode: 'normal' });
+
+      const out = runListSessions(spawner);
+
+      expect(() => mcpListSessions.result.parse(out.structuredContent)).not.toThrow();
+      expect(out.structuredContent).toEqual({ sessionIds: [sessionId] });
     });
   });
 });

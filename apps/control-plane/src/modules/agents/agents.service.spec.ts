@@ -207,6 +207,7 @@ describe('AgentsService (Story 2.1)', () => {
       'agents.service.ts',
       'agent-gateway.ts',
       'agent-connection.registry.ts',
+      'session-reconciler.ts',
       'ws-tunnel-transport.ts',
       '../sessions/sessions.service.ts',
       '../sessions/sessions.controller.ts',

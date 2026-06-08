@@ -23,6 +23,14 @@ vi.mock('@/features/registry/registry-api', () => ({
   getProjects: () => Promise.resolve([]),
 }));
 
+// Sessions (Story 2.3) fetches the session list. Mock it empty so the surface
+// shows its empty state.
+vi.mock('@/features/sessions/sessions-api', () => ({
+  getSessions: () => Promise.resolve([]),
+  getSession: () => Promise.resolve(null),
+  terminateSession: () => Promise.resolve(),
+}));
+
 async function renderApp(initialPath = '/portfolio'): Promise<void> {
   const router = createAppRouter(createMemoryHistory({ initialEntries: [initialPath] }));
   await router.load();
@@ -38,7 +46,7 @@ async function renderApp(initialPath = '/portfolio'): Promise<void> {
 describe('shell routes', () => {
   it.each([
     ['/portfolio', 'Portfolio', 'No projects yet.'],
-    ['/sessions', 'Sessions', 'No active sessions.'],
+    ['/sessions', 'Sessions', 'No sessions running.'],
     ['/decisions', 'Decisions', 'Nothing needs you right now.'],
     ['/settings', 'Settings', 'No hosts registered yet.'],
   ])('renders %s with its display title + empty state', async (path, title, empty) => {

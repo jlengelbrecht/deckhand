@@ -1,14 +1,18 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { mcpSpawnSession } from '@deckhand/contracts';
+import { mcpListSessions, mcpSpawnSession, mcpTerminateSession } from '@deckhand/contracts';
 import type { z } from 'zod';
 import { withTimeout } from '../../common/with-timeout.js';
 
 /** A single bounded `callTool` is given this long before it counts as a failure. */
 const SPAWN_TIMEOUT_MS = 30_000;
+/** Terminate + the reconcile probe are quick round-trips — bound them tighter. */
+const TERMINATE_TIMEOUT_MS = 10_000;
+const LIST_TIMEOUT_MS = 10_000;
 
 export type SpawnSessionArgs = z.infer<typeof mcpSpawnSession.args>;
 export type SpawnSessionResult = z.infer<typeof mcpSpawnSession.result>;
+export type TerminateSessionResult = z.infer<typeof mcpTerminateSession.result>;
 
 /** A live, registered Agent connection (the MCP client over its outbound socket). */
 export interface AgentConnection {
@@ -95,5 +99,55 @@ export class AgentConnectionRegistry {
       throw new AgentCommandError(detail);
     }
     return mcpSpawnSession.result.parse(result.structuredContent);
+  }
+
+  /**
+   * Command a host's Agent to terminate a session (AC4). Same shape as
+   * {@link spawnSession}: live-client lookup ({@link NoLiveAgentError} when
+   * absent), bounded typed `terminateSession` call, contract-validated result,
+   * {@link AgentCommandError} on an agent-reported failure (e.g. the session is
+   * no longer tracked).
+   */
+  async terminateSession(hostId: string, sessionId: string): Promise<TerminateSessionResult> {
+    const conn = this.connections.get(hostId);
+    if (!conn) {
+      throw new NoLiveAgentError(hostId);
+    }
+    const result = (await withTimeout(
+      conn.client.callTool({ name: mcpTerminateSession.name, arguments: { sessionId } }),
+      TERMINATE_TIMEOUT_MS,
+      'terminateSession timed out',
+    )) as { isError?: boolean; structuredContent?: unknown; content?: { text?: string }[] };
+
+    if (result.isError) {
+      const detail = result.content?.[0]?.text ?? 'agent reported an error';
+      throw new AgentCommandError(detail);
+    }
+    return mcpTerminateSession.result.parse(result.structuredContent);
+  }
+
+  /**
+   * Ask a host's Agent which sessions it is still tracking (AC2 reconcile probe).
+   * The caller diffs this against the DB-active rows to mark naturally-`exited`
+   * sessions. Throws {@link NoLiveAgentError} when no Agent is connected (the
+   * caller treats that as "cannot reconcile now" and skips, never throws into the
+   * health-poll loop).
+   */
+  async listSessions(hostId: string): Promise<string[]> {
+    const conn = this.connections.get(hostId);
+    if (!conn) {
+      throw new NoLiveAgentError(hostId);
+    }
+    const result = (await withTimeout(
+      conn.client.callTool({ name: mcpListSessions.name, arguments: {} }),
+      LIST_TIMEOUT_MS,
+      'listSessions timed out',
+    )) as { isError?: boolean; structuredContent?: unknown; content?: { text?: string }[] };
+
+    if (result.isError) {
+      const detail = result.content?.[0]?.text ?? 'agent reported an error';
+      throw new AgentCommandError(detail);
+    }
+    return mcpListSessions.result.parse(result.structuredContent).sessionIds;
   }
 }

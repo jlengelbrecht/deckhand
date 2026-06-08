@@ -11,6 +11,8 @@ import { hostReachabilitySchema, sessionModeSchema } from '../api/index.js';
 export const MCP_TOOLS = [
   'reportHealth',
   'spawnSession',
+  'terminateSession',
+  'listSessions',
   'runGate',
   'openTerminalStream',
 ] as const;
@@ -70,6 +72,36 @@ export const mcpSpawnSession = {
   }),
 } satisfies McpTool;
 
+/**
+ * Terminate a Coding-Agent session (FR-6, AC4; Story 2.3). The Control Plane
+ * commands the host's Agent to stop the process it tracks for `sessionId`; the
+ * Agent reports when it exited. `exitCode` is `null` for a signal-killed process
+ * (SIGTERM is async — the Control Plane only needs the request acknowledged + a
+ * timestamp to record the `terminated` transition). The executor side is the
+ * spawner's `terminate` method.
+ */
+export const mcpTerminateSession = {
+  name: 'terminateSession',
+  description: 'Terminate a Coding-Agent session by id.',
+  args: z.object({ sessionId: sessionIdSchema }),
+  result: z.object({ exitedAt: z.iso.datetime(), exitCode: z.number().int().nullable() }),
+} satisfies McpTool;
+
+/**
+ * List the sessions the Agent is still tracking (FR-6/NFR-5, AC2; Story 2.3).
+ * The Control Plane calls this to reconcile finished sessions: any DB-active
+ * session for the host whose id is NOT in the returned set has ended and is
+ * marked `exited`. This keeps the Control Plane the MCP *client* (no agent→CP
+ * push / role inversion) — a naturally-exited session is detected by polling on
+ * the existing health cadence.
+ */
+export const mcpListSessions = {
+  name: 'listSessions',
+  description: 'List the session ids the Agent is currently tracking.',
+  args: z.object({}),
+  result: z.object({ sessionIds: z.array(sessionIdSchema) }),
+} satisfies McpTool;
+
 export const mcpRunGate = {
   name: 'runGate',
   description: 'Run a validation gate outside the agent-writable surface.',
@@ -87,6 +119,8 @@ export const mcpOpenTerminalStream = {
 export const MCP_TOOL_CONTRACTS = {
   reportHealth: mcpReportHealth,
   spawnSession: mcpSpawnSession,
+  terminateSession: mcpTerminateSession,
+  listSessions: mcpListSessions,
   runGate: mcpRunGate,
   openTerminalStream: mcpOpenTerminalStream,
 } as const;

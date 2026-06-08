@@ -4,6 +4,7 @@ import {
   Inject,
   Injectable,
   Logger,
+  NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@deckhand/db';
 import {
@@ -11,6 +12,7 @@ import {
   type SessionMode,
   type SessionSpawnRequest,
   type SessionStatus,
+  type SessionStatusChanged,
   type SessionSummary,
 } from '@deckhand/contracts';
 import { ENV } from '../../config/config.module.js';
@@ -18,7 +20,12 @@ import type { Env } from '../../config/env.js';
 import { PrismaService } from '../../db/prisma.service.js';
 import { AuditService } from '../../common/audit.service.js';
 import { problem } from '../../common/problem.js';
-import { AgentConnectionRegistry } from '../agents/agent-connection.registry.js';
+import { RealtimeGateway } from '../realtime/realtime.gateway.js';
+import {
+  AgentCommandError,
+  AgentConnectionRegistry,
+  NoLiveAgentError,
+} from '../agents/agent-connection.registry.js';
 import { RegistryService } from '../projects/registry.service.js';
 import { SafetyService } from '../safety/safety.service.js';
 
@@ -30,6 +37,7 @@ interface SessionRow {
   status: string;
   agentPid: number | null;
   startedAt: Date | null;
+  endedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -43,13 +51,29 @@ function toSummary(row: SessionRow): SessionSummary {
     status: row.status as SessionStatus,
     agentPid: row.agentPid,
     startedAt: row.startedAt ? row.startedAt.toISOString() : null,
+    endedAt: row.endedAt ? row.endedAt.toISOString() : null,
+    // No column in 2.3 — the blocked prompt is sourced by Story 2.5's hook-gating.
+    blockedReason: null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
 
-/** Active = counts against the per-project cap (in-flight or running). */
-const ACTIVE_STATUSES = ['spawning', 'running'] as const;
+/**
+ * Active = counts against the per-project cap and is protected from reconcile.
+ * `blocked` is alive (the process is waiting on the human), so it counts too.
+ */
+const ACTIVE_STATUSES = ['spawning', 'running', 'blocked'] as const;
+/**
+ * Reconcilable = active sessions the Agent is expected to be tracking. `spawning`
+ * is deliberately EXCLUDED: between the DB insert and the `spawnSession` round-trip
+ * completing, the Agent does not yet know the id, so a reconcile sweep would
+ * falsely flip a still-spawning session to `exited`. A failed/hung spawn is owned
+ * by the spawn path (→ `failed`), not reconcile.
+ */
+const RECONCILABLE_STATUSES = ['running', 'blocked'] as const;
+/** Terminal = no further transitions; terminate/reconcile must not touch these. */
+const TERMINAL_STATUSES = ['terminated', 'exited', 'failed'] as const;
 
 /** Internal signal: the per-project cap is reached (mapped to a 409 by the caller). */
 class SessionCapReachedError extends Error {
@@ -76,7 +100,24 @@ export class SessionsService {
     private readonly safety: SafetyService,
     private readonly audit: AuditService,
     @Inject(ENV) private readonly env: Env,
+    private readonly realtime: RealtimeGateway,
   ) {}
+
+  /**
+   * Fan a Session lifecycle transition out to the connected browser clients
+   * (UX-DR3/DR5/DR20, AC2). Every method that changes a row's status calls this
+   * so the single-pane Sessions view reflects events without polling.
+   */
+  private emit(row: SessionRow): void {
+    const data: SessionStatusChanged = {
+      sessionId: row.id,
+      status: row.status as SessionStatus,
+      hostId: row.hostId,
+      projectId: row.projectId,
+      endedAt: row.endedAt ? row.endedAt.toISOString() : null,
+    };
+    this.realtime.broadcast('session.status.changed', data);
+  }
 
   /**
    * Spawn a Coding-Agent session. Ordered gate (refuse-fast, before the Agent is
@@ -174,7 +215,9 @@ export class SessionsService {
       });
       const row = await this.prisma.client.session.update({
         where: { id: sessionId },
-        data: { status: 'running', agentPid: pid, startedAt: new Date(startedAt) },
+        // `endedAt: null` upholds the invariant "endedAt is set iff terminal" — a
+        // row confirmed `running` must never carry a stale terminal timestamp.
+        data: { status: 'running', agentPid: pid, startedAt: new Date(startedAt), endedAt: null },
       });
       await this.audit.record({
         actor: operatorId,
@@ -182,10 +225,11 @@ export class SessionsService {
         target: sessionId,
         metadata: { hostId, projectId, mode, pid },
       });
+      this.emit(row as SessionRow);
       this.logger.log(`session ${sessionId} spawned on host ${hostId} (${mode})`);
-      return toSummary(row);
+      return toSummary(row as SessionRow);
     } catch (err) {
-      await this.prisma.client.session
+      const failed = await this.prisma.client.session
         .update({ where: { id: sessionId }, data: { status: 'failed' } })
         .catch(() => undefined);
       await this.audit
@@ -196,9 +240,153 @@ export class SessionsService {
           metadata: { hostId, projectId, mode, reason: (err as Error).message },
         })
         .catch(() => undefined);
+      if (failed) this.emit(failed as SessionRow);
       throw new BadGatewayException(
         problem(502, 'Spawn failed', `The Agent could not start the session.`),
       );
+    }
+  }
+
+  /**
+   * List the operator's sessions — running + finished (AC1). Newest-first; the
+   * awaiting-first sort is a presentation concern handled in the web pane. Single
+   * operator model: every session belongs to the one operator (scope by id).
+   */
+  async list(operatorId: string): Promise<SessionSummary[]> {
+    const rows = await this.prisma.client.session.findMany({
+      where: { operatorId },
+      orderBy: { createdAt: 'desc' },
+    });
+    return (rows as SessionRow[]).map(toSummary);
+  }
+
+  /**
+   * Resolve a single owned session (AC1 attach surface). The live PTY attach is
+   * Story 2.4; here "attach" is resolving the record. A foreign/absent id is a
+   * 404 — never a cross-operator leak.
+   */
+  async get(operatorId: string, sessionId: string): Promise<SessionSummary> {
+    const row = await this.prisma.client.session.findFirst({ where: { id: sessionId, operatorId } });
+    if (!row) {
+      throw new NotFoundException(problem(404, 'No such session', `${sessionId} not found.`));
+    }
+    return toSummary(row as SessionRow);
+  }
+
+  /**
+   * Terminate a running session (AC4). Resolve+own (404) → reject if already
+   * terminal (409, idempotency) → command the host's Agent over the typed
+   * `terminateSession` tool (no live agent → 409 naming the host; reconcile clears
+   * it when the host returns) → record `terminated` + `endedAt`, audit, emit.
+   */
+  async terminate(operatorId: string, sessionId: string): Promise<void> {
+    const row = (await this.prisma.client.session.findFirst({
+      where: { id: sessionId, operatorId },
+    })) as SessionRow | null;
+    if (!row) {
+      throw new NotFoundException(problem(404, 'No such session', `${sessionId} not found.`));
+    }
+    if ((TERMINAL_STATUSES as readonly string[]).includes(row.status)) {
+      throw new ConflictException(
+        problem(409, 'Session not running', `${sessionId} is already ${row.status}.`),
+      );
+    }
+
+    let exitedAt: string;
+    try {
+      ({ exitedAt } = await this.connections.terminateSession(row.hostId, sessionId));
+    } catch (err) {
+      if (err instanceof NoLiveAgentError) {
+        throw new ConflictException(
+          problem(
+            409,
+            'Host unreachable',
+            `${row.hostId} unreachable — cannot terminate ${sessionId} now; ` +
+              `it will be reconciled when its host reconnects.`,
+          ),
+        );
+      }
+      // The Agent reports it is not tracking this id — e.g. a `spawning` session
+      // whose spawn round-trip has not landed yet, or one that exited a beat ago.
+      // That is a state conflict (409), not an Agent/transport fault (502).
+      if (err instanceof AgentCommandError) {
+        throw new ConflictException(
+          problem(409, 'Session not running', `${sessionId} is not running on ${row.hostId}.`),
+        );
+      }
+      throw new BadGatewayException(
+        problem(502, 'Terminate failed', `The Agent could not terminate the session.`),
+      );
+    }
+
+    // Guard the write on a still-non-terminal status so a concurrent reconcile /
+    // second terminate cannot be clobbered (last-write-wins). `endedAt` records the
+    // Agent-reported exit time, not a fresh local clock.
+    const { count } = await this.prisma.client.session.updateMany({
+      where: { id: sessionId, status: { notIn: [...TERMINAL_STATUSES] } },
+      data: { status: 'terminated', endedAt: new Date(exitedAt) },
+    });
+    if (count === 0) {
+      // Lost the race — the row reached a terminal state concurrently. The Agent
+      // was still signalled (intent honoured); reflect the authoritative state.
+      const current = (await this.prisma.client.session.findFirst({
+        where: { id: sessionId },
+      })) as SessionRow | null;
+      if (current) this.emit(current);
+      this.logger.log(
+        `session ${sessionId} already terminal at terminate — left as ${current?.status ?? 'unknown'}`,
+      );
+      return;
+    }
+    const updated = (await this.prisma.client.session.findFirst({
+      where: { id: sessionId },
+    })) as SessionRow;
+    await this.audit.record({
+      actor: operatorId,
+      action: 'session.terminated',
+      target: sessionId,
+      metadata: { hostId: row.hostId, projectId: row.projectId, exitedAt },
+    });
+    this.emit(updated);
+    this.logger.log(`session ${sessionId} terminated on host ${row.hostId}`);
+  }
+
+  /**
+   * Reconcile a host's sessions against the Agent's live set (AC2, NFR-5). Any
+   * reconcilable session (`running`/`blocked`) the Agent no longer tracks has ended
+   * → mark `exited` + `endedAt`, audit, emit. `spawning` is excluded (the Agent is
+   * not expected to track an in-flight spawn — see RECONCILABLE_STATUSES); terminal
+   * rows are never touched. Best-effort per row — a single failure is logged, never
+   * thrown (the caller is the health-poll loop, which must not break).
+   */
+  async reconcile(hostId: string, liveSessionIds: string[]): Promise<void> {
+    const live = new Set(liveSessionIds);
+    const rows = (await this.prisma.client.session.findMany({
+      where: { hostId, status: { in: [...RECONCILABLE_STATUSES] } },
+    })) as SessionRow[];
+    for (const row of rows) {
+      if (live.has(row.id)) continue;
+      try {
+        // Guard on a still-non-terminal status so a concurrent terminate cannot be
+        // clobbered (last-write-wins); skip the emit if we lost the race.
+        const { count } = await this.prisma.client.session.updateMany({
+          where: { id: row.id, status: { notIn: [...TERMINAL_STATUSES] } },
+          data: { status: 'exited', endedAt: new Date() },
+        });
+        if (count === 0) continue;
+        const updated = (await this.prisma.client.session.findFirst({
+          where: { id: row.id },
+        })) as SessionRow;
+        await this.audit.record({
+          actor: 'system',
+          action: 'session.exited',
+          target: row.id,
+          metadata: { hostId },
+        });
+        this.emit(updated);
+      } catch (err) {
+        this.logger.warn(`reconcile of session ${row.id} failed: ${(err as Error).message}`);
+      }
     }
   }
 }

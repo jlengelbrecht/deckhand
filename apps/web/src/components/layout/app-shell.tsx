@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { ModalStackProvider } from './modal-stack';
 import { NavRail } from './nav-rail';
+import { ReconnectStrip } from './reconnect-strip';
 import { TopBar } from './top-bar';
 
 // The app shell: a sidebar rail (md+) beside a content column with the top bar.
@@ -25,6 +26,7 @@ export function AppShell({ children }: { children: ReactNode }): React.JSX.Eleme
         </aside>
         <div className="flex min-w-0 flex-col">
           <TopBar />
+          <ReconnectStrip />
           <main className="flex-1 p-6">{children}</main>
         </div>
       </div>

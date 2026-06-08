@@ -1,4 +1,4 @@
-import { Logger } from '@nestjs/common';
+import { Inject, Logger, Optional } from '@nestjs/common';
 import { type OnGatewayConnection, WebSocketGateway } from '@nestjs/websockets';
 import type { IncomingMessage } from 'node:http';
 import type { WebSocket } from 'ws';
@@ -9,6 +9,7 @@ import { withTimeout } from '../../common/with-timeout.js';
 import { ApiTokenService } from '../auth/api-token.service.js';
 import { AgentConnectionRegistry } from './agent-connection.registry.js';
 import { AgentsService } from './agents.service.js';
+import { SESSION_RECONCILER, type SessionReconciler } from './session-reconciler.js';
 import { WsTunnelTransport } from './ws-tunnel-transport.js';
 
 /** The Control Plane's MCP client identity + the dedicated agent WS path. */
@@ -63,7 +64,28 @@ export class AgentGateway implements OnGatewayConnection {
     private readonly tokens: ApiTokenService,
     private readonly agents: AgentsService,
     private readonly connections: AgentConnectionRegistry,
+    // Optional: SessionsModule binds this token (sessions depends on agents, not
+    // the reverse — the token keeps the module graph acyclic). Absent in 2.1-only
+    // wiring / unit tests of the reject paths.
+    @Optional() @Inject(SESSION_RECONCILER) private readonly reconciler?: SessionReconciler,
   ) {}
+
+  /**
+   * Reconcile a host's sessions against the Agent's live set (AC2, NFR-5).
+   * Best-effort: a probe failure (no live agent / timeout) or a reconcile error
+   * is swallowed so it never trips the health-poll miss counter or tears down a
+   * healthy session. Called on registration and on each successful health tick,
+   * so a naturally-exited session is marked `exited` within one poll interval.
+   */
+  async reconcileHost(hostId: string): Promise<void> {
+    if (!this.reconciler) return;
+    try {
+      const liveIds = await this.connections.listSessions(hostId);
+      await this.reconciler.reconcile(hostId, liveIds);
+    } catch (err) {
+      this.logger.debug(`session reconcile for host ${hostId} skipped: ${(err as Error).message}`);
+    }
+  }
 
   async handleConnection(socket: WebSocket, request: IncomingMessage): Promise<void> {
     // A browser Origin should already have been rejected at verifyClient; refuse
@@ -149,6 +171,9 @@ export class AgentGateway implements OnGatewayConnection {
       // Agent (spawnSession). The registry is the authoritative liveness signal
       // for spawn (the Host.reachability column can lag a drop).
       this.connections.register(health.hostId, { client, agentId, operatorId: principal.operatorId });
+      // Reconcile sessions that finished while this Agent was disconnected — the
+      // operator's next list shows `exited`, not a stale `running` (AC2/AC3).
+      void this.reconcileHost(health.hostId);
     } catch (err) {
       this.logger.warn(`agent registration rejected: ${(err as Error).message}`);
       socket.close(CLOSE_REGISTRATION_FAILED, 'registration failed');
@@ -168,6 +193,10 @@ export class AgentGateway implements OnGatewayConnection {
           missed = 0;
           return this.agents.recordHealth(health.hostId);
         })
+        // Reconcile on the same cadence so a naturally-exited session (Agent stayed
+        // connected) is detected within one poll interval. `reconcileHost` swallows
+        // its own errors, so it never increments the health-miss counter.
+        .then(() => this.reconcileHost(health.hostId))
         .catch(() => {
           missed += 1;
           if (missed >= MAX_MISSED_HEALTH) {

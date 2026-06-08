@@ -11,6 +11,7 @@ import type { AuthSession } from '@deckhand/contracts';
 import { EmptyState } from '@/components/empty-state';
 import { AppShell } from '@/components/layout/app-shell';
 import { Surface } from '@/components/layout/surface';
+import { RealtimeProvider } from '@/lib/realtime/realtime-context';
 import { getSession } from '@/features/auth/auth-api';
 import { DecisionsRoute } from '@/routes/decisions';
 import { LoginRoute } from '@/routes/login';
@@ -82,10 +83,14 @@ const authedLayoutRoute = createRoute({
     if (session.setupRequired) throw redirect({ to: '/setup', replace: true });
     if (!session.authenticated) throw redirect({ to: '/login', replace: true });
   },
+  // Mount the single browser WS client for the authenticated app (Story 2.3) so
+  // live status + the reconnect strip span every surface.
   component: () => (
-    <AppShell>
-      <Outlet />
-    </AppShell>
+    <RealtimeProvider>
+      <AppShell>
+        <Outlet />
+      </AppShell>
+    </RealtimeProvider>
   ),
 });
 

@@ -14,12 +14,11 @@ describe('session DTOs (Story 2.2)', () => {
     expect(() => sessionModeSchema.parse('interactive')).toThrow();
   });
 
-  it('status surface for 2.2 is spawning|running|failed', () => {
-    expect(sessionStatusSchema.parse('spawning')).toBe('spawning');
-    expect(sessionStatusSchema.parse('running')).toBe('running');
-    expect(sessionStatusSchema.parse('failed')).toBe('failed');
-    // The richer lifecycle states arrive with Story 2.3.
-    expect(() => sessionStatusSchema.parse('terminated')).toThrow();
+  it('status surface for 2.3 is the full lifecycle', () => {
+    for (const s of ['spawning', 'running', 'blocked', 'terminated', 'exited', 'failed'] as const) {
+      expect(sessionStatusSchema.parse(s)).toBe(s);
+    }
+    expect(() => sessionStatusSchema.parse('zombie')).toThrow();
   });
 
   describe('sessionSpawnRequest', () => {
@@ -72,11 +71,13 @@ describe('session DTOs (Story 2.2)', () => {
       status: 'running' as const,
       agentPid: 4242,
       startedAt: '2026-06-07T12:00:00.000Z',
+      endedAt: null,
+      blockedReason: null,
       createdAt: '2026-06-07T12:00:00.000Z',
       updatedAt: '2026-06-07T12:00:00.000Z',
     };
 
-    it('accepts a running session with a pid + startedAt', () => {
+    it('accepts a running session with a pid + startedAt + null terminal fields', () => {
       expect(sessionSummarySchema.parse(base)).toEqual(base);
     });
 
@@ -85,9 +86,28 @@ describe('session DTOs (Story 2.2)', () => {
       expect(sessionSummarySchema.parse(spawning)).toEqual(spawning);
     });
 
-    it('rejects a non-ses_ id and a negative pid', () => {
+    it('accepts a terminated session with an endedAt (Story 2.3)', () => {
+      const terminated = {
+        ...base,
+        status: 'terminated' as const,
+        endedAt: '2026-06-08T12:00:00.000Z',
+      };
+      expect(sessionSummarySchema.parse(terminated)).toEqual(terminated);
+    });
+
+    it('accepts a blocked session carrying its inline prompt (AC5)', () => {
+      const blocked = {
+        ...base,
+        status: 'blocked' as const,
+        blockedReason: 'Approve `rm -rf build/`?',
+      };
+      expect(sessionSummarySchema.parse(blocked)).toEqual(blocked);
+    });
+
+    it('rejects a non-ses_ id, a negative pid, and a bad endedAt', () => {
       expect(sessionSummarySchema.safeParse({ ...base, id: id.host.generate() }).success).toBe(false);
       expect(sessionSummarySchema.safeParse({ ...base, agentPid: -3 }).success).toBe(false);
+      expect(sessionSummarySchema.safeParse({ ...base, endedAt: 'nope' }).success).toBe(false);
     });
 
     it('has no secret/token field', () => {

@@ -222,16 +222,32 @@ export type ProjectSummary = z.infer<typeof projectSummarySchema>;
 // bound to a project. `normal` is interactive; `unattended` is skip-permissions
 // and is refused until a Safety Envelope is active (AR-16, Epic 5). The Session
 // is the `ses_` domain entity — distinct from the `OperatorSession` auth row.
-// NOTE: 2.2 only ever sets `spawning` → `running` (or `failed` on a spawn
-// error). The richer lifecycle (`blocked`/`terminated`/…) + live
-// `session.status.changed` events land with attach/list/terminate (Story 2.3).
+// Story 2.3 completes the lifecycle: spawn sets `spawning` → `running` | `failed`;
+// terminate sets `terminated`; a process that ends on its own is reconciled to
+// `exited`; `blocked` (awaiting the human) is *rendered* here but *driven* by the
+// hook-gating callback in Story 2.5. Every transition fans out a versioned
+// `session.status.changed` event (see ../events).
 
 /** Interactive (`normal`) vs skip-permissions (`unattended`) spawn (FR-5). */
 export const sessionModeSchema = z.enum(['normal', 'unattended']);
 export type SessionMode = z.infer<typeof sessionModeSchema>;
 
-/** A session's lifecycle state. Story 2.2 surface: spawning → running | failed. */
-export const sessionStatusSchema = z.enum(['spawning', 'running', 'failed']);
+/**
+ * A session's lifecycle state (Story 2.3 full surface):
+ * - `spawning`/`running`/`failed` — the spawn path (Story 2.2).
+ * - `terminated` — the operator terminated it (AC4).
+ * - `exited` — the Coding-Agent process ended on its own (reconciled, AC2).
+ * - `blocked` — awaiting the human; rendered amber + sorts first (AC5). No path
+ *   sets it in 2.3 — Story 2.5's hook-gating callback drives it.
+ */
+export const sessionStatusSchema = z.enum([
+  'spawning',
+  'running',
+  'blocked',
+  'terminated',
+  'exited',
+  'failed',
+]);
 export type SessionStatus = z.infer<typeof sessionStatusSchema>;
 
 /** POST /api/v1/sessions — spawn a session on a bound host+project (AC1). */
@@ -245,7 +261,10 @@ export type SessionSpawnRequest = z.infer<typeof sessionSpawnRequestSchema>;
 /**
  * GET/POST /api/v1/sessions — a spawned session. `agentPid`/`startedAt` are the
  * Agent-reported OS pid + start time (observability, NFR-6), null until the
- * Coding-Agent process is confirmed running.
+ * Coding-Agent process is confirmed running. `endedAt` is set when the session
+ * reaches a terminal state (`terminated`/`exited`/`failed`). `blockedReason` is
+ * the inline prompt shown on a blocked tile (AC5) — always null in 2.3; Story
+ * 2.5's hook-gating callback populates it.
  */
 export const sessionSummarySchema = z.object({
   id: sessionIdSchema,
@@ -255,6 +274,8 @@ export const sessionSummarySchema = z.object({
   status: sessionStatusSchema,
   agentPid: z.number().int().nonnegative().nullable(),
   startedAt: z.iso.datetime().nullable(),
+  endedAt: z.iso.datetime().nullable(),
+  blockedReason: z.string().nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });

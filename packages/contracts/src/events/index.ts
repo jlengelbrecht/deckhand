@@ -2,8 +2,8 @@
 // Event names follow `domain.entity.action`. Every event ships inside the
 // versioned envelope `{ type, version, ts, data }`. Defined once here.
 import { z } from 'zod';
-import { agentIdSchema, hostIdSchema } from '../ids.js';
-import { hostReachabilitySchema } from '../api/index.js';
+import { agentIdSchema, hostIdSchema, projectIdSchema, sessionIdSchema } from '../ids.js';
+import { hostReachabilitySchema, sessionStatusSchema } from '../api/index.js';
 
 export const WS_EVENT_NAMES = [
   'session.status.changed',
@@ -59,6 +59,24 @@ export const hostReachabilityChangedSchema = z.object({
   lastSeenAt: z.iso.datetime().nullable(),
 });
 export type HostReachabilityChanged = z.infer<typeof hostReachabilityChangedSchema>;
+
+/**
+ * Payload of `session.status.changed` (Story 2.3). Emitted on every Session
+ * lifecycle transition the Control Plane drives — spawn (`running`/`failed`),
+ * terminate (`terminated`), and reconcile (`exited`) — so the single-pane
+ * Sessions view (UX-DR3/DR5/DR20) reflects live state without polling. The
+ * payload carries enough to update a tile optimistically; the client also
+ * refetches the authoritative list on receipt. `endedAt` is the ISO terminal
+ * time (null while the session is still active).
+ */
+export const sessionStatusChangedSchema = z.object({
+  sessionId: sessionIdSchema,
+  status: sessionStatusSchema,
+  hostId: hostIdSchema,
+  projectId: projectIdSchema,
+  endedAt: z.iso.datetime().nullable(),
+});
+export type SessionStatusChanged = z.infer<typeof sessionStatusChangedSchema>;
 
 // --- WS control frames (FR-9/AR-4; Story 1.5) -------------------------------
 // The secure WS surface sends control frames — a `connection.ack` after a

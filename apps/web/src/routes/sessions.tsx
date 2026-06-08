@@ -1,11 +1,13 @@
-import { EmptyState } from '@/components/empty-state';
 import { Surface } from '@/components/layout/surface';
+import { SessionsView } from '@/features/sessions/sessions-view';
 
-// FR-14 multi-session pane lands in Epic 2/3; shell renders its empty state.
+// Multi-session pane (FR-6, Story 2.3): list / attach-surface / terminate with
+// live status. The realtime client + reconnect strip are mounted by the authed
+// layout shell; this surface subscribes to `session.status.changed`.
 export function SessionsRoute(): React.JSX.Element {
   return (
     <Surface title="Sessions">
-      <EmptyState title="No active sessions." />
+      <SessionsView />
     </Surface>
   );
 }

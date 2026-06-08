@@ -2,10 +2,11 @@ import 'reflect-metadata';
 import { BadGatewayException, ConflictException, NotFoundException } from '@nestjs/common';
 import { describe, expect, it } from 'vitest';
 import { Prisma } from '@deckhand/db';
-import { id, type HostSummary } from '@deckhand/contracts';
+import { id, type HostSummary, type SessionStatusChanged } from '@deckhand/contracts';
 import type { Env } from '../../config/env.js';
 import type { PrismaService } from '../../db/prisma.service.js';
 import type { AuditService } from '../../common/audit.service.js';
+import type { RealtimeGateway } from '../realtime/realtime.gateway.js';
 import { problem } from '../../common/problem.js';
 import {
   AgentCommandError,
@@ -25,6 +26,7 @@ interface SessionRow {
   status: string;
   agentPid: number | null;
   startedAt: Date | null;
+  endedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -45,20 +47,50 @@ function fakePrisma(seed: Partial<SessionRow>[] = []): {
     status: s.status ?? 'running',
     agentPid: s.agentPid ?? null,
     startedAt: s.startedAt ?? null,
+    endedAt: s.endedAt ?? null,
     createdAt: now(),
     updatedAt: now(),
   }));
 
+  type Where = {
+    id?: string;
+    operatorId?: string;
+    projectId?: string;
+    hostId?: string;
+    status?: { in?: string[]; notIn?: string[] };
+  };
+  const matches = (r: SessionRow, where: Where): boolean => {
+    if (where.id !== undefined && r.id !== where.id) return false;
+    if (where.operatorId !== undefined && r.operatorId !== where.operatorId) return false;
+    if (where.projectId !== undefined && r.projectId !== where.projectId) return false;
+    if (where.hostId !== undefined && r.hostId !== where.hostId) return false;
+    if (where.status?.in !== undefined && !where.status.in.includes(r.status)) return false;
+    if (where.status?.notIn !== undefined && where.status.notIn.includes(r.status)) return false;
+    return true;
+  };
+
   const session = {
-    count: ({ where }: { where: { projectId: string; status: { in: string[] } } }) =>
-      Promise.resolve(
-        sessions.filter(
-          (r) => r.projectId === where.projectId && where.status.in.includes(r.status),
-        ).length,
-      ),
-    create: ({ data }: { data: Omit<SessionRow, 'createdAt' | 'updatedAt' | 'agentPid' | 'startedAt'> }) => {
+    count: ({ where }: { where: Where }) =>
+      Promise.resolve(sessions.filter((r) => matches(r, where)).length),
+    findMany: ({ where, orderBy }: { where: Where; orderBy?: { createdAt: 'desc' | 'asc' } }) => {
+      let rows = sessions.filter((r) => matches(r, where));
+      if (orderBy?.createdAt === 'desc') {
+        rows = [...rows].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+      }
+      return Promise.resolve(rows);
+    },
+    findFirst: ({ where }: { where: Where }) =>
+      Promise.resolve(sessions.find((r) => matches(r, where)) ?? null),
+    create: ({ data }: { data: Omit<SessionRow, 'createdAt' | 'updatedAt' | 'agentPid' | 'startedAt' | 'endedAt'> }) => {
       const ts = now();
-      const row: SessionRow = { agentPid: null, startedAt: null, createdAt: ts, updatedAt: ts, ...data };
+      const row: SessionRow = {
+        agentPid: null,
+        startedAt: null,
+        endedAt: null,
+        createdAt: ts,
+        updatedAt: ts,
+        ...data,
+      };
       sessions.push(row);
       return Promise.resolve(row);
     },
@@ -67,6 +99,11 @@ function fakePrisma(seed: Partial<SessionRow>[] = []): {
       if (!row) return Promise.reject(new Error('no such session'));
       Object.assign(row, data, { updatedAt: now() });
       return Promise.resolve(row);
+    },
+    updateMany: ({ where, data }: { where: Where; data: Partial<SessionRow> }) => {
+      const rows = sessions.filter((r) => matches(r, where));
+      for (const row of rows) Object.assign(row, data, { updatedAt: now() });
+      return Promise.resolve({ count: rows.length });
     },
   };
 
@@ -106,8 +143,10 @@ function fakeRegistry(host: HostSummary | null): RegistryService {
 function fakeConnections(opts: {
   live: boolean;
   spawn?: () => Promise<{ pid: number; startedAt: string }>;
-}): { service: AgentConnectionRegistry; calls: unknown[] } {
+  terminate?: () => Promise<{ exitedAt: string; exitCode: number | null }>;
+}): { service: AgentConnectionRegistry; calls: unknown[]; terminateCalls: unknown[] } {
   const calls: unknown[] = [];
+  const terminateCalls: unknown[] = [];
   const service = {
     get: () => (opts.live ? { agentId: 'agt_1', operatorId: 'op_1', client: {} } : undefined),
     spawnSession: (hostId: string, args: unknown) => {
@@ -115,8 +154,15 @@ function fakeConnections(opts: {
       if (!opts.live) return Promise.reject(new NoLiveAgentError(hostId));
       return (opts.spawn ?? (() => Promise.resolve({ pid: 4242, startedAt: '2026-06-07T12:00:00.000Z' })))();
     },
+    terminateSession: (hostId: string, sessionId: string) => {
+      terminateCalls.push({ hostId, sessionId });
+      if (!opts.live) return Promise.reject(new NoLiveAgentError(hostId));
+      return (
+        opts.terminate ?? (() => Promise.resolve({ exitedAt: '2026-06-08T12:00:00.000Z', exitCode: null }))
+      )();
+    },
   } as unknown as AgentConnectionRegistry;
-  return { service, calls };
+  return { service, calls, terminateCalls };
 }
 
 function fakeSafety(envelope: { id: string } | null): SafetyService {
@@ -134,6 +180,17 @@ function fakeAudit(): { service: AuditService; events: { action: string; target?
   return { service, events };
 }
 
+function fakeRealtime(): {
+  service: RealtimeGateway;
+  events: { type: string; data: SessionStatusChanged }[];
+} {
+  const events: { type: string; data: SessionStatusChanged }[] = [];
+  const service = {
+    broadcast: (type: string, data: SessionStatusChanged) => events.push({ type, data }),
+  } as unknown as RealtimeGateway;
+  return { service, events };
+}
+
 const env = (cap: number): Env => ({ sessionsMaxPerProject: cap }) as unknown as Env;
 
 const OP = 'op_01JABCDEFGHJKMNPQRSTVWXYZ0';
@@ -147,6 +204,7 @@ describe('SessionsService.spawn (Story 2.2)', () => {
     const prisma = fakePrisma();
     const conns = fakeConnections({ live: true });
     const audit = fakeAudit();
+    const realtime = fakeRealtime();
     const svc = new SessionsService(
       prisma.service,
       fakeRegistry(hostSummary('reachable')),
@@ -154,17 +212,24 @@ describe('SessionsService.spawn (Story 2.2)', () => {
       fakeSafety(null),
       audit.service,
       env(5),
+      realtime.service,
     );
 
     const summary = await svc.spawn(OP, { hostId, projectId, mode: 'normal' });
 
     expect(summary.id.startsWith('ses_')).toBe(true);
     expect(summary).toMatchObject({ hostId, projectId, mode: 'normal', status: 'running', agentPid: 4242 });
+    expect(summary.endedAt).toBeNull();
+    expect(summary.blockedReason).toBeNull();
     // The Agent was commanded with the CP-minted id (AC5: typed tool only).
     expect(conns.calls).toEqual([{ hostId, args: { sessionId: summary.id, projectId, mode: 'normal' } }]);
     expect(audit.events.map((e) => e.action)).toContain('session.spawned');
     expect(prisma.sessions).toHaveLength(1);
     expect(prisma.sessions[0]?.status).toBe('running');
+    // AC2: spawn is a state change — it emits session.status.changed (running).
+    expect(realtime.events).toEqual([
+      { type: 'session.status.changed', data: expect.objectContaining({ status: 'running', hostId, projectId }) },
+    ]);
   });
 
   // ---- AC2 ----------------------------------------------------------------
@@ -178,6 +243,7 @@ describe('SessionsService.spawn (Story 2.2)', () => {
       fakeSafety(null), // no envelope (v1)
       fakeAudit().service,
       env(5),
+      fakeRealtime().service,
     );
 
     await expect(svc.spawn(OP, { hostId, projectId, mode: 'unattended' })).rejects.toThrow(
@@ -201,6 +267,7 @@ describe('SessionsService.spawn (Story 2.2)', () => {
       fakeSafety(null),
       fakeAudit().service,
       env(5),
+      fakeRealtime().service,
     );
     const summary = await svc.spawn(OP, { hostId, projectId, mode: 'normal' });
     expect(summary.status).toBe('running');
@@ -215,6 +282,7 @@ describe('SessionsService.spawn (Story 2.2)', () => {
       fakeSafety({ id: 'env_1' }),
       fakeAudit().service,
       env(5),
+      fakeRealtime().service,
     );
     const summary = await svc.spawn(OP, { hostId, projectId, mode: 'unattended' });
     expect(summary).toMatchObject({ mode: 'unattended', status: 'running' });
@@ -231,6 +299,7 @@ describe('SessionsService.spawn (Story 2.2)', () => {
       fakeSafety(null),
       fakeAudit().service,
       env(5),
+      fakeRealtime().service,
     );
 
     await expect(
@@ -250,6 +319,7 @@ describe('SessionsService.spawn (Story 2.2)', () => {
       fakeSafety(null),
       fakeAudit().service,
       env(5),
+      fakeRealtime().service,
     );
     await expect(svc.spawn(OP, { hostId, projectId, mode: 'normal' })).rejects.toThrow(ConflictException);
   });
@@ -262,6 +332,7 @@ describe('SessionsService.spawn (Story 2.2)', () => {
       fakeSafety(null),
       fakeAudit().service,
       env(5),
+      fakeRealtime().service,
     );
     await expect(svc.spawn(OP, { hostId, projectId, mode: 'normal' })).rejects.toThrow(NotFoundException);
   });
@@ -280,6 +351,7 @@ describe('SessionsService.spawn (Story 2.2)', () => {
       fakeSafety(null),
       fakeAudit().service,
       env(2),
+      fakeRealtime().service,
     );
     await expect(
       svc.spawn(OP, { hostId, projectId, mode: 'normal' }).catch((e: ConflictException) => {
@@ -297,6 +369,7 @@ describe('SessionsService.spawn (Story 2.2)', () => {
       fakeSafety(null),
       fakeAudit().service,
       env(5),
+      fakeRealtime().service,
     );
     const a = await svc.spawn(OP, { hostId, projectId, mode: 'normal' });
     const b = await svc.spawn(OP, { hostId, projectId, mode: 'normal' });
@@ -322,6 +395,7 @@ describe('SessionsService.spawn (Story 2.2)', () => {
       fakeSafety(null),
       fakeAudit().service,
       env(5),
+      fakeRealtime().service,
     );
 
     await expect(
@@ -335,9 +409,10 @@ describe('SessionsService.spawn (Story 2.2)', () => {
   });
 
   // ---- AC1 failure path ---------------------------------------------------
-  it('marks the row failed + audits + 502 when the Agent cannot start the session', async () => {
+  it('marks the row failed + audits + 502 + emits when the Agent cannot start the session', async () => {
     const prisma = fakePrisma();
     const audit = fakeAudit();
+    const realtime = fakeRealtime();
     const svc = new SessionsService(
       prisma.service,
       fakeRegistry(hostSummary('reachable')),
@@ -348,6 +423,7 @@ describe('SessionsService.spawn (Story 2.2)', () => {
       fakeSafety(null),
       audit.service,
       env(5),
+      realtime.service,
     );
 
     await expect(svc.spawn(OP, { hostId, projectId, mode: 'normal' })).rejects.toThrow(
@@ -355,5 +431,174 @@ describe('SessionsService.spawn (Story 2.2)', () => {
     );
     expect(prisma.sessions[0]?.status).toBe('failed');
     expect(audit.events.map((e) => e.action)).toContain('session.spawn_failed');
+    expect(realtime.events.at(-1)?.data.status).toBe('failed');
+  });
+});
+
+describe('SessionsService list/get/terminate/reconcile (Story 2.3)', () => {
+  const hostId = id.host.generate();
+  const projectId = id.project.generate();
+
+  function make(
+    seed: Partial<SessionRow>[],
+    connOpts: Parameters<typeof fakeConnections>[0] = { live: true },
+  ) {
+    const prisma = fakePrisma(seed);
+    const conns = fakeConnections(connOpts);
+    const audit = fakeAudit();
+    const realtime = fakeRealtime();
+    const svc = new SessionsService(
+      prisma.service,
+      fakeRegistry(hostSummary('reachable')),
+      conns.service,
+      fakeSafety(null),
+      audit.service,
+      env(5),
+      realtime.service,
+    );
+    return { svc, prisma, conns, audit, realtime };
+  }
+
+  // ---- AC1 list / get -----------------------------------------------------
+  it('AC1: list returns the operator sessions (running + finished), excludes other operators', async () => {
+    const { svc } = make([
+      { operatorId: OP, status: 'running' },
+      { operatorId: OP, status: 'terminated', endedAt: new Date('2026-06-08T12:00:00.000Z') },
+      { operatorId: 'op_other', status: 'running' },
+    ]);
+    const list = await svc.list(OP);
+    expect(list).toHaveLength(2);
+    expect(list.map((s) => s.status).sort()).toEqual(['running', 'terminated']);
+    expect(list.find((s) => s.status === 'terminated')?.endedAt).toBe('2026-06-08T12:00:00.000Z');
+  });
+
+  it('get returns an owned session and 404s a foreign/absent id', async () => {
+    const sid = id.session.generate();
+    const { svc } = make([{ id: sid, operatorId: OP, status: 'running' }]);
+    expect((await svc.get(OP, sid)).id).toBe(sid);
+    await expect(svc.get('op_other', sid)).rejects.toThrow(NotFoundException);
+    await expect(svc.get(OP, id.session.generate())).rejects.toThrow(NotFoundException);
+  });
+
+  // ---- AC4 terminate ------------------------------------------------------
+  it('AC4: terminate a running session → agent commanded, row terminated + endedAt, audit + emit', async () => {
+    const sid = id.session.generate();
+    const { svc, prisma, conns, audit, realtime } = make([
+      { id: sid, operatorId: OP, hostId, projectId, status: 'running' },
+    ]);
+
+    await svc.terminate(OP, sid);
+
+    expect(conns.terminateCalls).toEqual([{ hostId, sessionId: sid }]);
+    expect(prisma.sessions[0]?.status).toBe('terminated');
+    expect(prisma.sessions[0]?.endedAt).toBeInstanceOf(Date);
+    expect(audit.events).toContainEqual(expect.objectContaining({ action: 'session.terminated', target: sid }));
+    expect(realtime.events.at(-1)?.data).toMatchObject({ sessionId: sid, status: 'terminated' });
+  });
+
+  it('AC4: terminating an already-terminal session → 409, agent NOT contacted', async () => {
+    const sid = id.session.generate();
+    const { svc, conns } = make([{ id: sid, operatorId: OP, hostId, status: 'exited' }]);
+    await expect(svc.terminate(OP, sid)).rejects.toThrow(ConflictException);
+    expect(conns.terminateCalls).toHaveLength(0);
+  });
+
+  it('terminate records the Agent-reported exitedAt as endedAt (not a local clock)', async () => {
+    const sid = id.session.generate();
+    const exitedAt = '2026-06-08T09:30:00.000Z';
+    const { svc, prisma } = make([{ id: sid, operatorId: OP, hostId, status: 'running' }], {
+      live: true,
+      terminate: () => Promise.resolve({ exitedAt, exitCode: null }),
+    });
+    await svc.terminate(OP, sid);
+    expect(prisma.sessions[0]?.endedAt?.toISOString()).toBe(exitedAt);
+  });
+
+  it('terminate of a session the Agent is not tracking → 409 (not 502)', async () => {
+    const sid = id.session.generate();
+    const { svc, prisma } = make([{ id: sid, operatorId: OP, hostId, status: 'spawning' }], {
+      live: true,
+      terminate: () => Promise.reject(new AgentCommandError('session is not running')),
+    });
+    await expect(svc.terminate(OP, sid)).rejects.toThrow(ConflictException);
+    expect(prisma.sessions[0]?.status).toBe('spawning'); // row left untouched
+  });
+
+  it('terminate does not clobber a row that reached terminal concurrently (race guard)', async () => {
+    const sid = id.session.generate();
+    // The Agent ack returns, but the row is already `exited` (a concurrent
+    // reconcile won the race) by the time the guarded write runs.
+    const { svc, prisma, audit } = make([{ id: sid, operatorId: OP, hostId, status: 'running' }], {
+      live: true,
+      terminate: () => {
+        const row = prisma.sessions.find((r) => r.id === sid);
+        if (row) row.status = 'exited';
+        return Promise.resolve({ exitedAt: '2026-06-08T12:00:00.000Z', exitCode: null });
+      },
+    });
+    await svc.terminate(OP, sid);
+    expect(prisma.sessions[0]?.status).toBe('exited'); // not overwritten to terminated
+    expect(audit.events).not.toContainEqual(
+      expect.objectContaining({ action: 'session.terminated' }),
+    );
+  });
+
+  it('AC4: terminate with no live agent → 409 naming the host; row left active', async () => {
+    const sid = id.session.generate();
+    const { svc, prisma } = make([{ id: sid, operatorId: OP, hostId, status: 'running' }], { live: false });
+    await expect(
+      svc.terminate(OP, sid).catch((e: ConflictException) => {
+        throw new Error((e.getResponse() as { detail: string }).detail);
+      }),
+    ).rejects.toThrow(/unreachable/);
+    expect(prisma.sessions[0]?.status).toBe('running');
+  });
+
+  it('terminate a foreign/absent session → 404', async () => {
+    const { svc } = make([{ id: id.session.generate(), operatorId: OP, status: 'running' }]);
+    await expect(svc.terminate(OP, id.session.generate())).rejects.toThrow(NotFoundException);
+  });
+
+  // ---- AC2 reconcile ------------------------------------------------------
+  it('AC2: reconcile marks an active session absent from the live set as exited + emits', async () => {
+    const gone = id.session.generate();
+    const alive = id.session.generate();
+    const { svc, prisma, audit, realtime } = make([
+      { id: gone, operatorId: OP, hostId, status: 'running' },
+      { id: alive, operatorId: OP, hostId, status: 'running' },
+    ]);
+
+    await svc.reconcile(hostId, [alive]);
+
+    const goneRow = prisma.sessions.find((r) => r.id === gone);
+    const aliveRow = prisma.sessions.find((r) => r.id === alive);
+    expect(goneRow?.status).toBe('exited');
+    expect(goneRow?.endedAt).toBeInstanceOf(Date);
+    expect(aliveRow?.status).toBe('running'); // still tracked → untouched
+    expect(audit.events).toContainEqual(expect.objectContaining({ action: 'session.exited', target: gone }));
+    expect(realtime.events.map((e) => e.data.sessionId)).toEqual([gone]);
+  });
+
+  it('AC2: reconcile never touches a terminal row even if absent from the live set', async () => {
+    const term = id.session.generate();
+    const { svc, prisma, realtime } = make([
+      { id: term, operatorId: OP, hostId, status: 'terminated', endedAt: new Date('2026-06-08T00:00:00.000Z') },
+    ]);
+    await svc.reconcile(hostId, []);
+    expect(prisma.sessions[0]?.status).toBe('terminated');
+    expect(realtime.events).toHaveLength(0);
+  });
+
+  it('reconcile never flips a still-spawning session to exited (spawn race guard)', async () => {
+    // A `spawning` row whose spawn round-trip has not landed yet is absent from
+    // the Agent's live set, but reconcile must NOT touch it (the spawn path owns it).
+    const spawning = id.session.generate();
+    const { svc, prisma, realtime } = make([
+      { id: spawning, operatorId: OP, hostId, status: 'spawning' },
+    ]);
+    await svc.reconcile(hostId, []);
+    expect(prisma.sessions[0]?.status).toBe('spawning');
+    expect(prisma.sessions[0]?.endedAt).toBeNull();
+    expect(realtime.events).toHaveLength(0);
   });
 });

@@ -1,10 +1,12 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import {
   type HostReachability,
+  mcpListSessions,
   mcpOpenTerminalStream,
   mcpReportHealth,
   mcpRunGate,
   mcpSpawnSession,
+  mcpTerminateSession,
 } from '@deckhand/contracts';
 import { z } from 'zod';
 import { defaultSessionSpawner, type SessionSpawner } from './session-spawner.js';
@@ -63,6 +65,36 @@ export function runSpawnSession(spawner: SessionSpawner, args: z.infer<typeof mc
   }
 }
 
+/**
+ * Run the `terminateSession` tool (FR-6, AC4; Story 2.3). Signals the tracked
+ * child and shapes the contract result; an unknown/already-gone session surfaces
+ * as a typed `isError` result so the Control Plane can map it cleanly rather than
+ * crashing the Agent. Pure over the injected spawner.
+ */
+export function runTerminateSession(spawner: SessionSpawner, args: z.infer<typeof mcpTerminateSession.args>) {
+  try {
+    const result = spawner.terminate(args.sessionId);
+    return {
+      content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+      structuredContent: result,
+    };
+  } catch (err) {
+    return {
+      isError: true as const,
+      content: [{ type: 'text' as const, text: `terminateSession failed: ${(err as Error).message}` }],
+    };
+  }
+}
+
+/** Run the `listSessions` reconcile probe (AC2; Story 2.3) — the live tracked ids. */
+export function runListSessions(spawner: SessionSpawner) {
+  const result = { sessionIds: spawner.liveSessionIds() };
+  return {
+    content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+    structuredContent: result,
+  };
+}
+
 /** Typed "registered but not yet implemented" result for the inert tools. */
 function notImplemented(tool: string, sinceStory: string) {
   return {
@@ -119,6 +151,29 @@ export function buildAgentMcpServer(opts: AgentMcpOptions): McpServer {
       outputSchema: mcpSpawnSession.result.shape,
     },
     (args) => runSpawnSession(spawner, args),
+  );
+
+  // terminateSession + listSessions are LIVE in 2.3: the Control Plane commands a
+  // terminate and polls the live-session set to reconcile naturally-exited
+  // sessions. Both ride the same dumb-executor spawner.
+  server.registerTool(
+    mcpTerminateSession.name,
+    {
+      description: mcpTerminateSession.description,
+      inputSchema: mcpTerminateSession.args.shape,
+      outputSchema: mcpTerminateSession.result.shape,
+    },
+    (args) => runTerminateSession(spawner, args),
+  );
+
+  server.registerTool(
+    mcpListSessions.name,
+    {
+      description: mcpListSessions.description,
+      inputSchema: mcpListSessions.args.shape,
+      outputSchema: mcpListSessions.result.shape,
+    },
+    () => runListSessions(spawner),
   );
 
   server.registerTool(

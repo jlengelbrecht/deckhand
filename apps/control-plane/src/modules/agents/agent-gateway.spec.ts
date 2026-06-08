@@ -1,12 +1,13 @@
 import 'reflect-metadata';
 import type { IncomingMessage } from 'node:http';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { WebSocket } from 'ws';
-import type { ApiScope } from '@deckhand/contracts';
+import { type ApiScope, id } from '@deckhand/contracts';
 import type { Principal } from '../../common/principal.js';
 import type { ApiTokenService } from '../auth/api-token.service.js';
 import type { AgentsService } from './agents.service.js';
-import { AgentConnectionRegistry } from './agent-connection.registry.js';
+import { AgentConnectionRegistry, NoLiveAgentError } from './agent-connection.registry.js';
+import type { SessionReconciler } from './session-reconciler.js';
 import { AgentGateway, verifyAgentUpgrade } from './agent-gateway.js';
 
 const req = (headers: Record<string, string | undefined>): IncomingMessage =>
@@ -110,5 +111,45 @@ describe('AgentGateway.handleConnection (reject paths are closed + audited, AC3)
 
     expect(rejections).toEqual([{ operatorId: p.operatorId, reason: 'insufficient-scope' }]);
     expect(closes).toEqual([{ code: 4403, reason: 'insufficient scope' }]);
+  });
+});
+
+describe('AgentGateway.reconcileHost (Story 2.3, AC2/AC3)', () => {
+  const hostId = id.host.generate();
+
+  it('probes the Agent for live ids and drives the reconciler with them', async () => {
+    const liveIds = [id.session.generate()];
+    const registry = {
+      listSessions: vi.fn(() => Promise.resolve(liveIds)),
+    } as unknown as AgentConnectionRegistry;
+    const reconcile = vi.fn(() => Promise.resolve());
+    const reconciler = { reconcile } as SessionReconciler;
+    const gw = new AgentGateway(fakeTokens(null), fakeAgents().service, registry, reconciler);
+
+    await gw.reconcileHost(hostId);
+
+    expect(reconcile).toHaveBeenCalledWith(hostId, liveIds);
+  });
+
+  it('swallows a probe failure so the health-poll loop is never broken', async () => {
+    const registry = {
+      listSessions: vi.fn(() => Promise.reject(new NoLiveAgentError(hostId))),
+    } as unknown as AgentConnectionRegistry;
+    const reconcile = vi.fn(() => Promise.resolve());
+    const gw = new AgentGateway(fakeTokens(null), fakeAgents().service, registry, { reconcile });
+
+    await expect(gw.reconcileHost(hostId)).resolves.toBeUndefined();
+    expect(reconcile).not.toHaveBeenCalled();
+  });
+
+  it('is a no-op when no reconciler is bound (2.1-only wiring)', async () => {
+    const registry = {
+      listSessions: vi.fn(() => Promise.resolve([])),
+    } as unknown as AgentConnectionRegistry;
+    const gw = new AgentGateway(fakeTokens(null), fakeAgents().service, registry);
+
+    await gw.reconcileHost(hostId);
+
+    expect(registry.listSessions).not.toHaveBeenCalled();
   });
 });

@@ -121,4 +121,50 @@ describe('SessionSpawner (Story 2.2)', () => {
     exitHandler?.();
     expect(spawner.has(sessionId)).toBe(false);
   });
+
+  describe('terminate (Story 2.3)', () => {
+    it('signals the tracked child with SIGTERM and reports an exitedAt (AC4)', () => {
+      const kill = vi.fn();
+      const spawner = makeSpawner(vi.fn(() => fakeChild(5)) as unknown as SpawnFn, { kill });
+      spawner.spawn({ sessionId, projectId, mode: 'normal' });
+
+      const result = spawner.terminate(sessionId);
+
+      expect(kill).toHaveBeenCalledTimes(1);
+      expect(kill.mock.calls[0]?.[1]).toBe('SIGTERM');
+      expect(result).toEqual({ exitedAt: '2026-06-07T12:00:00.000Z', exitCode: null });
+    });
+
+    it('throws when the session id is not tracked', () => {
+      const spawner = makeSpawner(vi.fn(() => fakeChild(5)) as unknown as SpawnFn, { kill: vi.fn() });
+      expect(() => spawner.terminate(sessionId)).toThrow(/not running/i);
+    });
+  });
+
+  describe('liveSessionIds (Story 2.3 reconcile probe)', () => {
+    it('reflects the tracked sessions and drops one on exit', () => {
+      const exitHandlers = new Map<string, () => void>();
+      const makeTracked = (pid: number, key: string) =>
+        ({
+          pid,
+          once: (event: string, cb: () => void) => {
+            if (event === 'exit') exitHandlers.set(key, cb);
+          },
+        }) as unknown as ChildProcess;
+      const a = id.session.generate();
+      const b = id.session.generate();
+      const spawn = vi
+        .fn()
+        .mockImplementationOnce(() => makeTracked(1, a))
+        .mockImplementationOnce(() => makeTracked(2, b));
+      const spawner = makeSpawner(spawn as unknown as SpawnFn);
+
+      spawner.spawn({ sessionId: a, projectId, mode: 'normal' });
+      spawner.spawn({ sessionId: b, projectId, mode: 'normal' });
+      expect(spawner.liveSessionIds().sort()).toEqual([a, b].sort());
+
+      exitHandlers.get(a)?.();
+      expect(spawner.liveSessionIds()).toEqual([b]);
+    });
+  });
 });

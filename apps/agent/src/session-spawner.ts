@@ -12,11 +12,15 @@ import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { mcpSpawnSession } from '@deckhand/contracts';
+import { mcpSpawnSession, mcpTerminateSession } from '@deckhand/contracts';
 import type { z } from 'zod';
 
 export type SpawnSessionArgs = z.infer<typeof mcpSpawnSession.args>;
 export type SpawnSessionResult = z.infer<typeof mcpSpawnSession.result>;
+export type TerminateSessionResult = z.infer<typeof mcpTerminateSession.result>;
+
+/** Injectable kill seam (defaults to `child.kill`) so tests never signal a real process. */
+export type KillFn = (child: ChildProcess, signal: NodeJS.Signals) => void;
 
 /** Documented defaults shared with the env loader (apps/agent/src/config/env.ts). */
 export const DEFAULT_CODING_AGENT_CMD = 'claude';
@@ -43,6 +47,8 @@ export interface SessionSpawnerOptions {
   mkdir?: (dir: string) => void;
   /** Injectable clock for tests; defaults to `new Date()`. */
   now?: () => Date;
+  /** Injectable for tests; defaults to `child.kill(signal)`. */
+  kill?: KillFn;
 }
 
 interface TrackedSession {
@@ -61,6 +67,7 @@ export class SessionSpawner {
   private readonly spawnFn: SpawnFn;
   private readonly mkdir: (dir: string) => void;
   private readonly now: () => Date;
+  private readonly kill: KillFn;
 
   constructor(opts: SessionSpawnerOptions) {
     this.workspaceRoot = opts.workspaceRoot;
@@ -69,6 +76,7 @@ export class SessionSpawner {
     this.spawnFn = opts.spawn ?? ((cmd, args, options) => nodeSpawn(cmd, args, options));
     this.mkdir = opts.mkdir ?? ((dir) => void mkdirSync(dir, { recursive: true }));
     this.now = opts.now ?? (() => new Date());
+    this.kill = opts.kill ?? ((child, signal) => void child.kill(signal));
   }
 
   /**
@@ -124,6 +132,28 @@ export class SessionSpawner {
     });
 
     return mcpSpawnSession.result.parse({ pid, startedAt });
+  }
+
+  /**
+   * Terminate a tracked session (FR-6, AC4; Story 2.3). Signals the child with
+   * SIGTERM; the `exit` listener attached in {@link spawn} removes it from the
+   * map (do NOT delete here — that would double-handle). Throws if the id is not
+   * tracked so the MCP handler can surface a typed error. `exitCode` is `null`
+   * because SIGTERM is asynchronous — the Control Plane only needs the request
+   * acknowledged + a timestamp to record the `terminated` transition.
+   */
+  terminate(sessionId: string): TerminateSessionResult {
+    const tracked = this.sessions.get(sessionId);
+    if (!tracked) {
+      throw new Error(`session ${sessionId} is not running`);
+    }
+    this.kill(tracked.child, 'SIGTERM');
+    return mcpTerminateSession.result.parse({ exitedAt: this.now().toISOString(), exitCode: null });
+  }
+
+  /** Ids of the sessions still tracked — the reconcile probe (AC2; Story 2.3). */
+  liveSessionIds(): string[] {
+    return [...this.sessions.keys()];
   }
 
   /** Whether a session id currently has a live tracked process. */

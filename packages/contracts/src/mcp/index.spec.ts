@@ -3,14 +3,18 @@ import { id } from '../ids.js';
 import {
   MCP_TOOLS,
   MCP_TOOL_CONTRACTS,
+  mcpListSessions,
   mcpReportHealth,
   mcpSpawnSession,
+  mcpTerminateSession,
 } from './index.js';
 
 describe('MCP tool contracts (Story 2.1)', () => {
-  it('lists reportHealth alongside the still-stubbed session/gate/terminal tools', () => {
+  it('lists reportHealth alongside the session/gate/terminal tools', () => {
     expect(MCP_TOOLS).toContain('reportHealth');
     expect(MCP_TOOLS).toContain('spawnSession');
+    expect(MCP_TOOLS).toContain('terminateSession');
+    expect(MCP_TOOLS).toContain('listSessions');
     expect(MCP_TOOLS).toContain('runGate');
     expect(MCP_TOOLS).toContain('openTerminalStream');
     // Every listed tool has a contract, and no contract escapes the list (AC5:
@@ -113,6 +117,38 @@ describe('MCP tool contracts (Story 2.1)', () => {
         false,
       );
       expect(mcpSpawnSession.result.safeParse({ pid: 1, startedAt: 'nope' }).success).toBe(false);
+    });
+  });
+
+  describe('terminateSession — operator terminate (Story 2.3)', () => {
+    it('takes a ses_ id and brands it', () => {
+      expect(mcpTerminateSession.args.parse({ sessionId: id.session.generate() })).toBeTruthy();
+      expect(mcpTerminateSession.args.safeParse({ sessionId: id.host.generate() }).success).toBe(false);
+    });
+
+    it('result reports an ISO exitedAt + a nullable exitCode', () => {
+      expect(
+        mcpTerminateSession.result.parse({ exitedAt: '2026-06-08T12:00:00.000Z', exitCode: null }),
+      ).toEqual({ exitedAt: '2026-06-08T12:00:00.000Z', exitCode: null });
+      expect(
+        mcpTerminateSession.result.parse({ exitedAt: '2026-06-08T12:00:00.000Z', exitCode: 0 }).exitCode,
+      ).toBe(0);
+      expect(mcpTerminateSession.result.safeParse({ exitedAt: 'nope', exitCode: null }).success).toBe(false);
+    });
+  });
+
+  describe('listSessions — reconcile probe (Story 2.3)', () => {
+    it('takes empty args and returns an array of ses_ ids', () => {
+      expect(mcpListSessions.args.parse({})).toEqual({});
+      const ids = [id.session.generate(), id.session.generate()];
+      expect(mcpListSessions.result.parse({ sessionIds: ids }).sessionIds).toEqual(ids);
+      expect(mcpListSessions.result.parse({ sessionIds: [] }).sessionIds).toEqual([]);
+    });
+
+    it('rejects a non-ses_ id in the set', () => {
+      expect(
+        mcpListSessions.result.safeParse({ sessionIds: [id.host.generate()] }).success,
+      ).toBe(false);
     });
   });
 });

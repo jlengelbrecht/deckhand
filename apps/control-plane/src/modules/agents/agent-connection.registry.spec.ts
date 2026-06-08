@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { id, mcpSpawnSession } from '@deckhand/contracts';
+import { id, mcpListSessions, mcpSpawnSession, mcpTerminateSession } from '@deckhand/contracts';
 import {
   AgentCommandError,
   AgentConnectionRegistry,
@@ -69,5 +69,57 @@ describe('AgentConnectionRegistry (Story 2.2)', () => {
     reg.register(hostId, { client: fakeClient(callTool), agentId: 'agt_1', operatorId: 'op_1' });
 
     await expect(reg.spawnSession(hostId, spawnArgs)).rejects.toBeDefined();
+  });
+
+  describe('terminateSession (Story 2.3)', () => {
+    const result = { exitedAt: '2026-06-08T12:00:00.000Z', exitCode: null };
+
+    it('calls the typed tool with the sessionId and validates the result (AC4)', async () => {
+      const callTool = vi.fn(() => Promise.resolve({ structuredContent: result }));
+      const reg = new AgentConnectionRegistry();
+      reg.register(hostId, { client: fakeClient(callTool), agentId: 'agt_1', operatorId: 'op_1' });
+
+      const out = await reg.terminateSession(hostId, sessionId);
+
+      expect(callTool).toHaveBeenCalledWith({
+        name: mcpTerminateSession.name,
+        arguments: { sessionId },
+      });
+      expect(out).toEqual(result);
+    });
+
+    it('throws NoLiveAgentError when the host has no live connection', async () => {
+      const reg = new AgentConnectionRegistry();
+      await expect(reg.terminateSession(hostId, sessionId)).rejects.toBeInstanceOf(NoLiveAgentError);
+    });
+
+    it('throws AgentCommandError when the Agent reports isError', async () => {
+      const callTool = vi.fn(() =>
+        Promise.resolve({ isError: true, content: [{ text: 'terminateSession failed: not running' }] }),
+      );
+      const reg = new AgentConnectionRegistry();
+      reg.register(hostId, { client: fakeClient(callTool), agentId: 'agt_1', operatorId: 'op_1' });
+
+      await expect(reg.terminateSession(hostId, sessionId)).rejects.toBeInstanceOf(AgentCommandError);
+    });
+  });
+
+  describe('listSessions (Story 2.3 reconcile probe)', () => {
+    it('returns the parsed sessionIds', async () => {
+      const ids = [id.session.generate(), id.session.generate()];
+      const callTool = vi.fn(() => Promise.resolve({ structuredContent: { sessionIds: ids } }));
+      const reg = new AgentConnectionRegistry();
+      reg.register(hostId, { client: fakeClient(callTool), agentId: 'agt_1', operatorId: 'op_1' });
+
+      const out = await reg.listSessions(hostId);
+
+      expect(callTool).toHaveBeenCalledWith({ name: mcpListSessions.name, arguments: {} });
+      expect(out).toEqual(ids);
+    });
+
+    it('throws NoLiveAgentError when the host has no live connection', async () => {
+      const reg = new AgentConnectionRegistry();
+      await expect(reg.listSessions(hostId)).rejects.toBeInstanceOf(NoLiveAgentError);
+    });
   });
 });

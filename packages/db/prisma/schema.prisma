@@ -212,8 +212,12 @@ model ProjectHost {
 /// envelope + reachability gates, then commands the Agent (via the typed
 /// `spawnSession` MCP tool) to start the process. `status` is `spawning` on insert,
 /// flipped to `running` once the Agent confirms the process (recording `agentPid` +
-/// `startedAt`), or `failed` if the Agent could not start it. MUTABLE. The richer
-/// lifecycle (terminate/attach + live status events) lands with Story 2.3.
+/// `startedAt`), or `failed` if the Agent could not start it. MUTABLE. Story 2.3
+/// completes the lifecycle: `terminated` (operator terminate), `exited` (the
+/// process ended on its own — reconciled), and `blocked` (awaiting the human,
+/// driven by Story 2.5). `endedAt` is set on the terminal transition. Every
+/// transition fans out a `session.status.changed` WS event. `status` stays a
+/// plain string column (the Zod enum in @deckhand/contracts is the SSOT).
 model Session {
   id         String    @id
   operatorId String    @map("operator_id")
@@ -223,6 +227,7 @@ model Session {
   status     String    @default("spawning")
   agentPid   Int?      @map("agent_pid")
   startedAt  DateTime? @map("started_at")
+  endedAt    DateTime? @map("ended_at")
   createdAt  DateTime  @default(now()) @map("created_at")
   updatedAt  DateTime  @updatedAt @map("updated_at")
 

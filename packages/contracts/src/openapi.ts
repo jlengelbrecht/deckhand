@@ -265,7 +265,7 @@ export function buildOpenApiDocument(): Record<string, unknown> {
           },
         },
       },
-      // --- Coding-Agent sessions (FR-5, dual-guard, sessions:write) ----------
+      // --- Coding-Agent sessions (FR-5/FR-6, dual-guard) ---------------------
       '/api/v1/sessions': {
         post: {
           operationId: 'spawnSession',
@@ -283,6 +283,49 @@ export function buildOpenApiDocument(): Record<string, unknown> {
               content: problem,
             },
             '502': { description: 'Agent failed to start the session', content: problem },
+          },
+        },
+        get: {
+          operationId: 'listSessions',
+          summary: 'List the operator sessions (running + finished)',
+          security: SESSION_OR_TOKEN,
+          responses: {
+            '200': {
+              description: 'Sessions',
+              content: { 'application/json': { schema: { type: 'array', items: ref('SessionSummary') } } },
+            },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (sessions:read)', content: problem },
+          },
+        },
+      },
+      '/api/v1/sessions/{sessionId}': {
+        get: {
+          operationId: 'getSession',
+          summary: 'Resolve a single session',
+          security: SESSION_OR_TOKEN,
+          parameters: [{ name: 'sessionId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Session', content: json('SessionSummary') },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (sessions:read)', content: problem },
+            '404': { description: 'No such session', content: problem },
+          },
+        },
+        delete: {
+          operationId: 'terminateSession',
+          summary: 'Terminate a running session (destructive)',
+          security: SESSION_OR_TOKEN,
+          parameters: [{ name: 'sessionId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '204': { description: 'Terminated' },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (sessions:write)', content: problem },
+            '404': { description: 'No such session', content: problem },
+            '409': {
+              description: 'Session already finished, or its host is unreachable',
+              content: problem,
+            },
           },
         },
       },
