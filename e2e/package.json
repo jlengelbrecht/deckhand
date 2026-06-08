@@ -5,7 +5,10 @@
   "type": "module",
   "scripts": {
     "lint": "eslint .",
-    "test:e2e": "playwright test"
+    "browsers": "playwright install chromium",
+    "db:up": "bash scripts/db-up.sh",
+    "test:e2e": "playwright test",
+    "test:e2e:local": "bash scripts/db-up.sh && playwright test"
   },
   "devDependencies": {
     "@deckhand/config": "workspace:*",

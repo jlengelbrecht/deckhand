@@ -2,19 +2,33 @@
 
 Cross-app, browser-driven verification that runs the **real** stack — web app +
 Control Plane + (from Story 2.4) a real Per-Host Agent — against a real Postgres.
-Kept out of the fast unit gate; run explicitly:
+Kept out of the fast unit gate.
+
+## Run it locally (one command)
 
 ```
-pnpm --filter @deckhand/e2e test:e2e
+pnpm --filter @deckhand/e2e browsers      # once: install Playwright Chromium
+pnpm --filter @deckhand/e2e test:e2e:local
 ```
+
+`test:e2e:local` runs `scripts/db-up.sh` (idempotently brings up a pgvector
+Postgres in podman, **resets the schema**, applies migrations — the auth journey
+does single-use first-run setup, so every run needs a clean DB) and then
+`playwright test`. Playwright itself boots the Control Plane + web dev server.
+
+- `pnpm --filter @deckhand/e2e db:up` — just (re)provision the fresh DB.
+- `pnpm --filter @deckhand/e2e test:e2e` — assumes the DB is already up (CI path).
+- Focus one journey: `pnpm --filter @deckhand/e2e test:e2e -- --project=terminal`.
 
 ## Harness
 
 - **Boots** (Playwright `webServer`): the compiled Control Plane (`tsc` build —
   NestJS DI needs decorator metadata) on :3000 and the web dev server on :5173.
-- **Prereqs for a live run:** a Postgres 16 (pgvector) at `E2E_DATABASE_URL` with
-  a **fresh** schema (`pnpm --filter @deckhand/db db:deploy`) — first-run operator
-  setup is single-use. Playwright Chromium installed (`pnpm exec playwright install chromium`).
+  `reuseExistingServer` is on locally, so a CP/web you already have running is
+  reused; otherwise Playwright starts them.
+- **Postgres**: `scripts/db-up.sh` runs the `deckhand-e2e-db` pgvector container
+  (podman; falls back to docker) at the default `E2E_DATABASE_URL`. Override the
+  URL via that env var.
 - **Projects run serially** (1 worker) in dependency order. `auth` does first-run
   setup and saves an operator `storageState` reused by every other project.
 
