@@ -1,0 +1,159 @@
+@import 'tailwindcss';
+@import 'tw-animate-css';
+
+/* Deckhand brand design system — the brand-layer DELTA on shadcn/ui only.
+ * Inherited from shadcn (not overridden): all neutrals + `destructive`.
+ * Brand adds: Action Azure (action/nav/links/selection ONLY — never state),
+ * the running/awaiting/success lifecycle ramp (state ONLY — never action),
+ * the display/display-sm/mono type roles, and the radius scale.
+ * DESIGN.md is the token source of truth; light state hues are the AA-verified
+ * `-700` step (white foreground ≥4.5:1). Do NOT brighten state fills past AA,
+ * and do NOT point a state token at --primary. */
+
+@custom-variant dark (&:is(.dark *));
+
+:root {
+  --radius: 0.5rem;
+
+  /* shadcn neutrals — light (inherited palette, not a brand override) */
+  --background: #ffffff;
+  --foreground: #0a0a0a;
+  --card: #ffffff;
+  --card-foreground: #0a0a0a;
+  --popover: #ffffff;
+  --popover-foreground: #0a0a0a;
+  --secondary: #f4f4f5;
+  --secondary-foreground: #18181b;
+  --muted: #f4f4f5;
+  --muted-foreground: #71717a;
+  --accent: #f4f4f5;
+  --accent-foreground: #18181b;
+  --border: #e4e4e7;
+  --input: #e4e4e7;
+  --ring: #71717a;
+  --destructive: #dc2626;
+  --destructive-foreground: #ffffff;
+
+  /* brand: action — overrides shadcn primary (Action Azure) */
+  --primary: #2563eb;
+  --primary-foreground: #ffffff;
+
+  /* brand: lifecycle state ramp — light = AA `-700` (white FG ≥4.5:1) */
+  --running: #0e7490;
+  --running-foreground: #ffffff;
+  --awaiting: #b45309;
+  --awaiting-foreground: #ffffff;
+  --success: #15803d;
+  --success-foreground: #ffffff;
+}
+
+.dark {
+  /* shadcn neutrals — dark */
+  --background: #0a0a0a;
+  --foreground: #fafafa;
+  --card: #111113;
+  --card-foreground: #fafafa;
+  --popover: #111113;
+  --popover-foreground: #fafafa;
+  --secondary: #1c1c1f;
+  --secondary-foreground: #fafafa;
+  --muted: #1c1c1f;
+  --muted-foreground: #a1a1aa;
+  --accent: #27272a;
+  --accent-foreground: #fafafa;
+  --border: #27272a;
+  --input: #27272a;
+  --ring: #a1a1aa;
+  --destructive: #ef4444;
+  --destructive-foreground: #ffffff;
+
+  /* brand: action — dark */
+  --primary: #5b8def;
+  --primary-foreground: #0a1733;
+
+  /* brand: lifecycle state ramp — dark (bright, verified ≥5.5:1) */
+  --running: #22d3ee;
+  --running-foreground: #04222b;
+  --awaiting: #fbbf24;
+  --awaiting-foreground: #241701;
+  --success: #4ade80;
+  --success-foreground: #04220f;
+}
+
+/* Map the CSS variables to Tailwind utility colors so `bg-primary`,
+ * `bg-running`, `text-awaiting-foreground`, `border-success`, etc. exist. */
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* brand state ramp */
+  --color-running: var(--running);
+  --color-running-foreground: var(--running-foreground);
+  --color-awaiting: var(--awaiting);
+  --color-awaiting-foreground: var(--awaiting-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+
+  /* self-hosted Geist (NFR-3 — no external font CDN); imported in main.tsx */
+  --font-sans: 'Geist Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Geist Mono Variable', ui-monospace, 'SFMono-Regular', Menlo, monospace;
+
+  /* radius scale: sm 6 (inputs/chips) / md 8 (buttons) / lg 12 (cards/dialogs) */
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+}
+
+/* Brand type roles (DESIGN.md). `mono` is for literal machine values — IDs,
+ * diffs, gate names, caps, terminal. */
+@utility text-display {
+  font-family: var(--font-sans);
+  font-size: 30px;
+  font-weight: 600;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+}
+@utility text-display-sm {
+  font-family: var(--font-sans);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+@utility text-mono {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+    outline-color: var(--color-ring);
+  }
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+}

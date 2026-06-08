@@ -1,0 +1,19 @@
+{
+  "name": "@deckhand/agent",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "dev": "tsx watch src/main.ts",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@deckhand/contracts": "workspace:*"
+  },
+  "devDependencies": {
+    "@deckhand/config": "workspace:*"
+  }
+}

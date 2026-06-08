@@ -8,6 +8,9 @@ build/
 .turbo/
 *.tsbuildinfo
 
+# --- Generated Prisma client (build artifact; regenerated from schema) ---
+packages/db/src/generated/
+
 # --- Env / secrets ---
 .env
 .env.*
@@ -23,6 +26,11 @@ CLAUDE.md.local
 
 # --- Playwright MCP scratch ---
 .playwright-mcp/
+
+# --- Playwright e2e output ---
+test-results/
+playwright-report/
+.auth/
 
 # --- OS / editor ---
 .DS_Store

@@ -1,0 +1,103 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # Node 24 LTS is the pinned toolchain (AR-0).
+  NODE_VERSION: '24'
+
+jobs:
+  verify:
+    name: Lint · Typecheck · Test · Contract drift
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build
+        run: pnpm build
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Typecheck
+        run: pnpm typecheck
+
+      - name: Test
+        run: pnpm test
+
+      - name: OpenAPI / Zod contract drift
+        run: pnpm contract-drift
+
+  database:
+    name: Prisma migration (Postgres 16 + pgvector)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:pg16
+        env:
+          POSTGRES_USER: deckhand
+          POSTGRES_PASSWORD: deckhand
+          POSTGRES_DB: deckhand
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U deckhand"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://deckhand:deckhand@localhost:5432/deckhand?schema=public
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply migrations
+        run: pnpm --filter @deckhand/db exec prisma migrate deploy
+
+      - name: Assert append-only enforcement
+        run: |
+          set -e
+          PSQL() { PGPASSWORD=deckhand psql -h localhost -U deckhand -d deckhand "$@"; }
+          PSQL -c "INSERT INTO audit_log_entries (id, actor, action) VALUES ('aud_ci', 'ci', 'check');"
+          if PSQL -c "UPDATE audit_log_entries SET action='x' WHERE id='aud_ci';" 2>/dev/null; then
+            echo "::error::UPDATE on append-only table was permitted"; exit 1
+          fi
+          if PSQL -c "DELETE FROM audit_log_entries WHERE id='aud_ci';" 2>/dev/null; then
+            echo "::error::DELETE on append-only table was permitted"; exit 1
+          fi
+          if PSQL -c "TRUNCATE audit_log_entries;" 2>/dev/null; then
+            echo "::error::TRUNCATE on append-only table was permitted"; exit 1
+          fi
+          if PSQL -c "TRUNCATE decision_log_entries;" 2>/dev/null; then
+            echo "::error::TRUNCATE on append-only table was permitted"; exit 1
+          fi
+          echo "append-only enforcement verified (INSERT ok; UPDATE/DELETE/TRUNCATE blocked)"

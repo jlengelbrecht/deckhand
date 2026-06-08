@@ -1,0 +1,15 @@
+{
+  "name": "@deckhand/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint .",
+    "test:e2e": "playwright test"
+  },
+  "devDependencies": {
+    "@deckhand/config": "workspace:*",
+    "@playwright/test": "^1",
+    "otpauth": "^9"
+  }
+}
