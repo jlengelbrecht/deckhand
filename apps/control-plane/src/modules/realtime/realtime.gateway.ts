@@ -9,11 +9,14 @@ import {
   type WsEnvelope,
   type WsEventName,
 } from '@deckhand/contracts';
-import { SESSION_COOKIE } from '../../common/cookies.js';
-import { extractBearer, type Principal } from '../../common/principal.js';
+import type { Principal } from '../../common/principal.js';
 import { problem } from '../../common/problem.js';
+import { authenticateWs, parseCookies } from '../../common/ws-auth.js';
 import { ApiTokenService } from '../auth/api-token.service.js';
 import { SessionService } from '../auth/session.service.js';
+
+// Re-exported for the gateway's existing unit test + backward compatibility.
+export { parseCookies };
 
 const WS_VERSION = 1;
 const WS_CLOSE_UNAUTHORIZED = 4401;
@@ -109,43 +112,12 @@ export class RealtimeGateway implements OnGatewayConnection {
     });
   }
 
-  private async authenticate(request: IncomingMessage): Promise<Principal | null> {
-    const cookies = parseCookies(request.headers.cookie);
-    const secret = cookies[SESSION_COOKIE];
-    const session = secret ? await this.sessions.validate(secret) : null;
-    if (session) {
-      return { kind: 'operator-session', operatorId: session.operatorId, scopes: [], tokenId: null };
-    }
-
-    const url = new URL(request.url ?? '/', 'http://localhost');
-    const bearer = extractBearer(request.headers.authorization) ?? url.searchParams.get('token');
-    const token = bearer ? await this.tokens.validate(bearer) : null;
-    if (token) {
-      return {
-        kind: 'scoped-token',
-        operatorId: token.operatorId,
-        scopes: token.scopes,
-        tokenId: token.tokenId,
-      };
-    }
-    return null;
+  private authenticate(request: IncomingMessage): Promise<Principal | null> {
+    return authenticateWs(request, this.sessions, this.tokens);
   }
 
   private send(client: WebSocket, type: string, data: unknown, onSent?: () => void): void {
     const envelope: WsEnvelope = { type, version: WS_VERSION, ts: new Date().toISOString(), data };
     client.send(JSON.stringify(envelope), onSent);
   }
-}
-
-/** Parse a `Cookie` header into a name→value map (handshake has no cookie-parser). */
-export function parseCookies(header: string | undefined): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (!header) return out;
-  for (const part of header.split(';')) {
-    const idx = part.indexOf('=');
-    if (idx > -1) {
-      out[part.slice(0, idx).trim()] = decodeURIComponent(part.slice(idx + 1).trim());
-    }
-  }
-  return out;
 }

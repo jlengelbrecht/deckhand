@@ -1,22 +1,42 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { ChildProcess } from 'node:child_process';
-import { id, mcpListSessions, mcpReportHealth, mcpSpawnSession, mcpTerminateSession } from '@deckhand/contracts';
+import type { IPty } from 'node-pty';
+import {
+  id,
+  mcpListSessions,
+  mcpOpenTerminalStream,
+  mcpReportHealth,
+  mcpSpawnSession,
+  mcpTerminateSession,
+} from '@deckhand/contracts';
 import {
   AGENT_VERSION,
   buildAgentMcpServer,
   buildHealthReport,
   runListSessions,
+  runOpenTerminalStream,
   runSpawnSession,
   runTerminateSession,
 } from './mcp-server.js';
-import { SessionSpawner, type KillFn, type SpawnFn } from './session-spawner.js';
+import { SessionSpawner, type KillFn, type PtySpawnFn } from './session-spawner.js';
+import type { TerminalSocket, TerminalTransportDeps } from './pty.js';
+
+/** A minimal fake `IPty` for the spawner — only what these handlers exercise. */
+function fakePty(pid = 4242): IPty {
+  return {
+    pid,
+    onData: () => ({ dispose: vi.fn() }),
+    onExit: () => ({ dispose: vi.fn() }),
+    write: vi.fn(),
+    resize: vi.fn(),
+    kill: vi.fn(),
+  } as unknown as IPty;
+}
 
 describe('agent MCP server (Story 2.1)', () => {
   const hostId = id.host.generate();
 
   it('buildHealthReport returns a value matching the reportHealth contract', () => {
     const report = buildHealthReport(hostId, AGENT_VERSION, 42.9);
-    // The shape is validated against the SSOT contract.
     expect(() => mcpReportHealth.result.parse(report)).not.toThrow();
     expect(report).toEqual({
       hostId,
@@ -31,26 +51,26 @@ describe('agent MCP server (Story 2.1)', () => {
   });
 
   it('constructs a server registering the full contract surface (mediation, AC5)', () => {
-    // The server builds without throwing — registering reportHealth (live), the
-    // now-live spawnSession, plus the still-inert runGate/openTerminalStream tools.
+    // Builds without throwing — reportHealth/spawnSession/terminateSession/
+    // listSessions/openTerminalStream live, runGate still inert.
     const server = buildAgentMcpServer({ hostId, uptimeSec: () => 1 });
     expect(server).toBeDefined();
   });
 
-  describe('runSpawnSession (Story 2.2)', () => {
-    const makeSpawner = (spawn: SpawnFn) =>
-      new SessionSpawner({
-        workspaceRoot: '/work',
-        codingAgentCmd: 'claude',
-        skipPermissionsFlag: '--dangerously-skip-permissions',
-        spawn,
-        mkdir: vi.fn(),
-        now: () => new Date('2026-06-07T12:00:00.000Z'),
-      });
+  const makeSpawner = (overrides: Record<string, unknown> = {}) =>
+    new SessionSpawner({
+      workspaceRoot: '/work',
+      codingAgentCmd: 'claude',
+      skipPermissionsFlag: '--dangerously-skip-permissions',
+      spawn: vi.fn(() => fakePty()) as unknown as PtySpawnFn,
+      mkdir: vi.fn(),
+      now: () => new Date('2026-06-07T12:00:00.000Z'),
+      ...overrides,
+    });
 
+  describe('runSpawnSession (Story 2.2)', () => {
     it('returns the spawnSession contract result via the injected spawner', () => {
-      const child = { pid: 4242, once: vi.fn() } as unknown as ChildProcess;
-      const spawner = makeSpawner(vi.fn(() => child) as unknown as SpawnFn);
+      const spawner = makeSpawner();
 
       const out = runSpawnSession(spawner, {
         sessionId: id.session.generate(),
@@ -64,8 +84,11 @@ describe('agent MCP server (Story 2.1)', () => {
     });
 
     it('surfaces a spawn failure as a typed MCP isError result (no crash)', () => {
-      const child = { pid: undefined, once: vi.fn() } as unknown as ChildProcess;
-      const spawner = makeSpawner(vi.fn(() => child) as unknown as SpawnFn);
+      const spawner = makeSpawner({
+        spawn: vi.fn(() => {
+          throw new Error('ENOENT');
+        }) as unknown as PtySpawnFn,
+      });
 
       const out = runSpawnSession(spawner, {
         sessionId: id.session.generate(),
@@ -79,20 +102,11 @@ describe('agent MCP server (Story 2.1)', () => {
   });
 
   describe('runTerminateSession + runListSessions (Story 2.3)', () => {
-    const makeSpawner = (kill: KillFn) =>
-      new SessionSpawner({
-        workspaceRoot: '/work',
-        codingAgentCmd: 'claude',
-        skipPermissionsFlag: '--dangerously-skip-permissions',
-        spawn: vi.fn(() => ({ pid: 4242, once: vi.fn() })) as unknown as SpawnFn,
-        mkdir: vi.fn(),
-        now: () => new Date('2026-06-07T12:00:00.000Z'),
-        kill,
-      });
+    const makeKillSpawner = (kill: KillFn) => makeSpawner({ kill });
 
     it('terminate returns the contract result via the injected spawner', () => {
       const sessionId = id.session.generate();
-      const spawner = makeSpawner(vi.fn());
+      const spawner = makeKillSpawner(vi.fn());
       spawner.spawn({ sessionId, projectId: id.project.generate(), mode: 'normal' });
 
       const out = runTerminateSession(spawner, { sessionId });
@@ -103,7 +117,7 @@ describe('agent MCP server (Story 2.1)', () => {
     });
 
     it('terminate surfaces an unknown session as a typed isError result', () => {
-      const spawner = makeSpawner(vi.fn());
+      const spawner = makeKillSpawner(vi.fn());
       const out = runTerminateSession(spawner, { sessionId: id.session.generate() });
       expect(out.isError).toBe(true);
       expect(out.content[0]?.text).toMatch(/terminateSession failed/);
@@ -111,13 +125,58 @@ describe('agent MCP server (Story 2.1)', () => {
 
     it('listSessions returns the tracked ids in the contract shape', () => {
       const sessionId = id.session.generate();
-      const spawner = makeSpawner(vi.fn());
+      const spawner = makeSpawner();
       spawner.spawn({ sessionId, projectId: id.project.generate(), mode: 'normal' });
 
       const out = runListSessions(spawner);
 
       expect(() => mcpListSessions.result.parse(out.structuredContent)).not.toThrow();
       expect(out.structuredContent).toEqual({ sessionIds: [sessionId] });
+    });
+  });
+
+  describe('runOpenTerminalStream (Story 2.4)', () => {
+    /** A fake dial-back socket that never opens (we only assert the streamId return). */
+    function fakeTransport(): TerminalTransportDeps {
+      const socket = {
+        on: vi.fn(),
+        send: vi.fn(),
+        close: vi.fn(),
+      } as unknown as TerminalSocket;
+      return {
+        terminalWsUrl: 'wss://cp.example/api/v1/agents/terminal',
+        token: 'dk_token',
+        createSocket: () => socket,
+        randomId: () => 'fixed-id',
+      };
+    }
+
+    it('returns { streamId } via the contract for a running session', () => {
+      const sessionId = id.session.generate();
+      const spawner = makeSpawner();
+      spawner.spawn({ sessionId, projectId: id.project.generate(), mode: 'normal' });
+
+      const out = runOpenTerminalStream(spawner, fakeTransport(), { sessionId });
+
+      expect('isError' in out).toBe(false);
+      expect(() => mcpOpenTerminalStream.result.parse(out.structuredContent)).not.toThrow();
+      expect(out.structuredContent).toEqual({ streamId: 'term_fixed-id' });
+    });
+
+    it('surfaces a not-running session as a typed isError result', () => {
+      const spawner = makeSpawner();
+      const out = runOpenTerminalStream(spawner, fakeTransport(), {
+        sessionId: id.session.generate(),
+      });
+      expect(out.isError).toBe(true);
+      expect(out.content[0]?.text).toMatch(/openTerminalStream failed/);
+    });
+
+    it('errors cleanly when no terminal transport is configured', () => {
+      const spawner = makeSpawner();
+      const out = runOpenTerminalStream(spawner, undefined, { sessionId: id.session.generate() });
+      expect(out.isError).toBe(true);
+      expect(out.content[0]?.text).toMatch(/not configured/);
     });
   });
 });

@@ -44,6 +44,7 @@ describe('runAgent (reconnect loop, NFR-5)', () => {
     await runAgent(
       {
         controlPlaneWsUrl: 'ws://127.0.0.1:1/api/v1/agents/connect', // refused → pre-open error
+        controlPlaneTerminalWsUrl: 'ws://127.0.0.1:1/api/v1/agents/terminal',
         agentToken: 'dk_secretTokenValue123',
         hostId: 'host_01JABCDEFGHJKMNPQRSTVWXYZ0',
         logLevel: 'debug',

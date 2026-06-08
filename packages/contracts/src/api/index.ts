@@ -106,6 +106,11 @@ export const API_SCOPES = [
   // `sessions:read` authorizes list/get.
   'sessions:read',
   'sessions:write',
+  // Open a terminal PTY stream to an OWNED session (FR-7; Story 2.4). Distinct
+  // from `sessions:write` (lifecycle) so a token can attach a terminal without
+  // being able to terminate — least-privilege. The operator session cookie
+  // carries full authority (empty scopes); a scoped token must carry this.
+  'sessions:attach',
 ] as const;
 export const apiScopeSchema = z.enum(API_SCOPES);
 export type ApiScope = z.infer<typeof apiScopeSchema>;

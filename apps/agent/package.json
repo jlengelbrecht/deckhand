@@ -13,6 +13,7 @@
   "dependencies": {
     "@deckhand/contracts": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.29",
+    "node-pty": "^1.1.0",
     "ws": "^8.18",
     "zod": "^4"
   },

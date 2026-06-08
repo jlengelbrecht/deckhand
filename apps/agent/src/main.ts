@@ -98,7 +98,12 @@ export function nextAttempt(established: boolean, attempt: number): number {
  * (an established session); resolves `false` for an opened-but-never-handshook
  * lifecycle. Rejects only if the socket errors BEFORE opening.
  */
-function connectOnce(env: AgentEnv, token: string, logger: AgentLogger): Promise<boolean> {
+function connectOnce(
+  env: AgentEnv,
+  token: string,
+  spawner: SessionSpawner,
+  logger: AgentLogger,
+): Promise<boolean> {
   return new Promise<boolean>((resolve, reject) => {
     const socket = new WebSocket(env.controlPlaneWsUrl, {
       headers: { Authorization: `Bearer ${token}` },
@@ -115,12 +120,15 @@ function connectOnce(env: AgentEnv, token: string, logger: AgentLogger): Promise
 
     socket.on('open', () => {
       opened = true;
-      const spawner = new SessionSpawner({
-        workspaceRoot: env.workspaceRoot,
-        codingAgentCmd: env.codingAgentCmd,
-        skipPermissionsFlag: env.skipPermissionsFlag,
+      // The spawner is process-lifetime (built once in runAgent) so PTY sessions
+      // survive an Agent↔CP reconnect (NFR-5; Story 2.4). The terminal dial-back
+      // reuses this attempt's token + the configured terminal-ingest URL.
+      const server = buildAgentMcpServer({
+        hostId: env.hostId,
+        agentVersion: AGENT_VERSION,
+        spawner,
+        terminal: { terminalWsUrl: env.controlPlaneTerminalWsUrl, token },
       });
-      const server = buildAgentMcpServer({ hostId: env.hostId, agentVersion: AGENT_VERSION, spawner });
       server.connect(new WsTunnelTransport(socket)).then(
         () => {
           established = true;
@@ -163,13 +171,22 @@ export async function runAgent(env: AgentEnv, opts: RunOptions = {}): Promise<vo
   const readToken = opts.readToken ?? (() => env.agentToken);
   let attempt = 0;
 
+  // Built ONCE at process scope (Story 2.4): the tracked PTY sessions + their
+  // scrollback survive an Agent↔CP socket reconnect, so a reattach shows the
+  // live buffer (AC2) and a reconnect never orphans a running session.
+  const spawner = new SessionSpawner({
+    workspaceRoot: env.workspaceRoot,
+    codingAgentCmd: env.codingAgentCmd,
+    skipPermissionsFlag: env.skipPermissionsFlag,
+  });
+
   for (;;) {
     const correlationId = randomUUID();
     const logger = createLogger(env.logLevel, correlationId, opts.write);
     logger.log('info', 'dialling control plane', { url: env.controlPlaneWsUrl, attempt });
     let established = false;
     try {
-      established = await connectOnce(env, readToken(), logger);
+      established = await connectOnce(env, readToken(), spawner, logger);
     } catch (err) {
       logger.log('error', 'connection attempt failed', {
         error: redactSecrets(String((err as Error)?.message ?? err)),

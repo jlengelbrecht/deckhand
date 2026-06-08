@@ -26,6 +26,11 @@ const EDGE: Record<SessionStatus, string> = {
 // that hangs/fails resolves via the spawn path (→ `failed`), not the operator.
 const TERMINABLE = new Set<SessionStatus>(['running', 'blocked']);
 
+// Attachable = a session with a live PTY (FR-7; Story 2.4). `spawning` has no PTY
+// yet; terminal states have none. Exported so the Sessions pane's `a` shortcut
+// targets the same set.
+export const ATTACHABLE = new Set<SessionStatus>(['running', 'blocked']);
+
 /**
  * Session tile (UX-DR5). Header (host / project / mode) in mono, a live state
  * pill, and — for a `blocked` session — the loud amber treatment: amber edge +
@@ -67,6 +72,13 @@ export function SessionTile({ session }: { session: SessionSummary }): React.JSX
           {blocked ? (
             <Button asChild variant="outline" size="sm">
               <Link to="/decisions">Resolve</Link>
+            </Button>
+          ) : null}
+          {ATTACHABLE.has(status) ? (
+            <Button asChild variant="outline" size="sm">
+              <Link to="/sessions/$sessionId" params={{ sessionId: session.id }}>
+                Attach
+              </Link>
             </Button>
           ) : null}
           {TERMINABLE.has(status) ? (

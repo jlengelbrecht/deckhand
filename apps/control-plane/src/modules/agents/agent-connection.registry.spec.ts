@@ -1,6 +1,12 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { id, mcpListSessions, mcpSpawnSession, mcpTerminateSession } from '@deckhand/contracts';
+import {
+  id,
+  mcpListSessions,
+  mcpOpenTerminalStream,
+  mcpSpawnSession,
+  mcpTerminateSession,
+} from '@deckhand/contracts';
 import {
   AgentCommandError,
   AgentConnectionRegistry,
@@ -120,6 +126,37 @@ describe('AgentConnectionRegistry (Story 2.2)', () => {
     it('throws NoLiveAgentError when the host has no live connection', async () => {
       const reg = new AgentConnectionRegistry();
       await expect(reg.listSessions(hostId)).rejects.toBeInstanceOf(NoLiveAgentError);
+    });
+  });
+
+  describe('openTerminalStream (Story 2.4)', () => {
+    it('calls the typed tool and returns the parsed { streamId }', async () => {
+      const callTool = vi.fn(() => Promise.resolve({ structuredContent: { streamId: 'term_xyz' } }));
+      const reg = new AgentConnectionRegistry();
+      reg.register(hostId, { client: fakeClient(callTool), agentId: 'agt_1', operatorId: 'op_1' });
+
+      const out = await reg.openTerminalStream(hostId, sessionId);
+
+      expect(callTool).toHaveBeenCalledWith({
+        name: mcpOpenTerminalStream.name,
+        arguments: { sessionId },
+      });
+      expect(out).toEqual({ streamId: 'term_xyz' });
+    });
+
+    it('throws NoLiveAgentError when the host has no live connection', async () => {
+      const reg = new AgentConnectionRegistry();
+      await expect(reg.openTerminalStream(hostId, sessionId)).rejects.toBeInstanceOf(NoLiveAgentError);
+    });
+
+    it('throws AgentCommandError when the Agent reports isError', async () => {
+      const callTool = vi.fn(() =>
+        Promise.resolve({ isError: true, content: [{ text: 'openTerminalStream failed: not running' }] }),
+      );
+      const reg = new AgentConnectionRegistry();
+      reg.register(hostId, { client: fakeClient(callTool), agentId: 'agt_1', operatorId: 'op_1' });
+
+      await expect(reg.openTerminalStream(hostId, sessionId)).rejects.toBeInstanceOf(AgentCommandError);
     });
   });
 });

@@ -12,7 +12,8 @@
           "projects:write",
           "agents:connect",
           "sessions:read",
-          "sessions:write"
+          "sessions:write",
+          "sessions:attach"
         ],
         "type": "string"
       },
@@ -482,7 +483,8 @@
                 "projects:write",
                 "agents:connect",
                 "sessions:read",
-                "sessions:write"
+                "sessions:write",
+                "sessions:attach"
               ],
               "type": "string"
             },
@@ -522,7 +524,8 @@
                 "projects:write",
                 "agents:connect",
                 "sessions:read",
-                "sessions:write"
+                "sessions:write",
+                "sessions:attach"
               ],
               "type": "string"
             },
@@ -591,7 +594,8 @@
                 "projects:write",
                 "agents:connect",
                 "sessions:read",
-                "sessions:write"
+                "sessions:write",
+                "sessions:attach"
               ],
               "type": "string"
             },

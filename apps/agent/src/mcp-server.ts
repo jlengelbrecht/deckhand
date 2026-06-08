@@ -9,6 +9,7 @@ import {
   mcpTerminateSession,
 } from '@deckhand/contracts';
 import { z } from 'zod';
+import { openTerminalStream, type TerminalTransportDeps } from './pty.js';
 import { defaultSessionSpawner, type SessionSpawner } from './session-spawner.js';
 
 /** This Agent build's version — reported during registration (AC4). */
@@ -23,6 +24,8 @@ export interface AgentMcpOptions {
   uptimeSec?: () => number;
   /** The session executor (FR-5; Story 2.2). Defaults to one built from env. */
   spawner?: SessionSpawner;
+  /** Terminal dial-back transport (FR-7; Story 2.4). Absent → openTerminalStream errors. */
+  terminal?: TerminalTransportDeps;
 }
 
 /**
@@ -95,6 +98,41 @@ export function runListSessions(spawner: SessionSpawner) {
   };
 }
 
+/**
+ * Run the `openTerminalStream` tool (FR-7, AC1/AC2; LIVE in Story 2.4). Attaches
+ * a PTY sink to the session and dials the outbound terminal socket via
+ * {@link openTerminalStream}; returns `{ streamId }` as `structuredContent`. An
+ * unknown/not-running session — or a missing terminal transport config — surfaces
+ * as a typed `isError` result so the Control Plane maps it cleanly. Pure over the
+ * injected spawner + transport deps.
+ */
+export function runOpenTerminalStream(
+  spawner: SessionSpawner,
+  terminal: TerminalTransportDeps | undefined,
+  args: z.infer<typeof mcpOpenTerminalStream.args>,
+) {
+  if (!terminal) {
+    return {
+      isError: true as const,
+      content: [
+        { type: 'text' as const, text: 'openTerminalStream failed: terminal transport not configured' },
+      ],
+    };
+  }
+  try {
+    const result = openTerminalStream(spawner, args.sessionId, terminal);
+    return {
+      content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+      structuredContent: result,
+    };
+  } catch (err) {
+    return {
+      isError: true as const,
+      content: [{ type: 'text' as const, text: `openTerminalStream failed: ${(err as Error).message}` }],
+    };
+  }
+}
+
 /** Typed "registered but not yet implemented" result for the inert tools. */
 function notImplemented(tool: string, sinceStory: string) {
   return {
@@ -112,14 +150,16 @@ function notImplemented(tool: string, sinceStory: string) {
  * Construct the Agent's MCP `Server` (AR-7, AC5). The Agent SERVES the typed
  * tools from `packages/contracts/mcp`; the Control Plane CLIENT calls them. This
  * is the entire capability surface of the VM — there is no arbitrary-command
- * path (NFR-1 trust edge). `reportHealth` is live; `spawnSession`/`runGate`/
- * `openTerminalStream` are registered-but-inert until their stories (2.2+), so a
- * caller sees the full contract today but the actions stay dark.
+ * path (NFR-1 trust edge). `reportHealth`/`spawnSession`/`terminateSession`/
+ * `listSessions`/`openTerminalStream` are live; only `runGate` stays
+ * registered-but-inert until its story (2.5), so a caller sees the full contract
+ * today but that one action stays dark.
  */
 export function buildAgentMcpServer(opts: AgentMcpOptions): McpServer {
   const agentVersion = opts.agentVersion ?? AGENT_VERSION;
   const uptime = opts.uptimeSec ?? (() => process.uptime());
   const spawner = opts.spawner ?? defaultSessionSpawner();
+  const terminal = opts.terminal;
 
   const server = new McpServer({ name: 'deckhand-agent', version: agentVersion });
 
@@ -182,10 +222,17 @@ export function buildAgentMcpServer(opts: AgentMcpOptions): McpServer {
     () => notImplemented(mcpRunGate.name, '2.5'),
   );
 
+  // openTerminalStream is LIVE in 2.4: the Control Plane signals it; the Agent
+  // attaches a PTY sink and dials the outbound terminal socket back to the CP
+  // relay. The byte stream rides that raw socket, NOT this MCP channel.
   server.registerTool(
     mcpOpenTerminalStream.name,
-    { description: mcpOpenTerminalStream.description, inputSchema: mcpOpenTerminalStream.args.shape },
-    () => notImplemented(mcpOpenTerminalStream.name, '2.4'),
+    {
+      description: mcpOpenTerminalStream.description,
+      inputSchema: mcpOpenTerminalStream.args.shape,
+      outputSchema: mcpOpenTerminalStream.result.shape,
+    },
+    (args) => runOpenTerminalStream(spawner, terminal, args),
   );
 
   return server;

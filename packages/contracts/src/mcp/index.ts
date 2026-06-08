@@ -109,6 +109,18 @@ export const mcpRunGate = {
   result: z.object({ passed: z.boolean(), output: z.string() }),
 } satisfies McpTool;
 
+/**
+ * Open a bidirectional PTY stream for the web terminal (FR-7, AR-7; LIVE in
+ * Story 2.4). The byte stream does NOT ride this MCP channel (the MCP transport
+ * validates every frame as JSON-RPC) — `openTerminalStream` is only the typed
+ * SIGNAL. The Control Plane (MCP client) calls it; the Agent attaches a
+ * `node-pty` PTY to `sessionId`, mints an opaque `streamId`, and DIALS A SECOND
+ * OUTBOUND raw WebSocket back to the Control Plane's terminal-ingest path
+ * carrying that `streamId` (the VM still opens no inbound port — AC2). The
+ * Control Plane's `modules/terminal` relay pairs the operator's browser socket
+ * with the Agent's dial-back by `streamId` and pumps opaque bytes both ways.
+ * The result resolves once the dial-back is in flight; the CP pairs by id.
+ */
 export const mcpOpenTerminalStream = {
   name: 'openTerminalStream',
   description: 'Open a bidirectional PTY stream for the web terminal.',

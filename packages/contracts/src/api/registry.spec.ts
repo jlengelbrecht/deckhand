@@ -18,6 +18,7 @@ describe('registry DTOs (Story 1.6)', () => {
       'identity:read',
       'projects:read',
       'projects:write',
+      'sessions:attach',
       'sessions:read',
       'sessions:write',
       'tokens:read',

@@ -331,7 +331,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
-        ApiScope: "identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write";
+        ApiScope: "identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write" | "sessions:attach";
         AuthSession: {
             authenticated: boolean;
             operator: {
@@ -425,14 +425,14 @@ export interface components {
         };
         TokenIssueRequest: {
             name: string;
-            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write")[];
+            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write" | "sessions:attach")[];
         };
         TokenIssued: {
             /** Format: date-time */
             createdAt: string;
             id: string;
             name: string;
-            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write")[];
+            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write" | "sessions:attach")[];
             token: string;
         };
         TokenSummary: {
@@ -442,7 +442,7 @@ export interface components {
             lastUsedAt: string | null;
             name: string;
             revokedAt: string | null;
-            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write")[];
+            scopes: ("identity:read" | "tokens:read" | "hosts:read" | "hosts:write" | "projects:read" | "projects:write" | "agents:connect" | "sessions:read" | "sessions:write" | "sessions:attach")[];
         };
         TotpEnrollment: {
             otpauthUri: string;

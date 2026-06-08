@@ -1,11 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
 import type { SessionSummary } from '@deckhand/contracts';
 import { EmptyState } from '@/components/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { useIsLive, useRealtimeEvent, useRealtimeStatus } from '@/lib/realtime/realtime-context';
-import { SessionTile } from './session-tile';
+import { ATTACHABLE, SessionTile } from './session-tile';
 import { SESSIONS_QUERY_KEY, useSessions } from './use-sessions';
 
 // Awaiting-first, then newest-first (UX-DR5: a stuck session is unmissable).
@@ -25,6 +26,7 @@ function sortAwaitingFirst(sessions: SessionSummary[]): SessionSummary[] {
 export function SessionsView(): React.JSX.Element {
   const { sessions, loading } = useSessions();
   const qc = useQueryClient();
+  const navigate = useNavigate();
   const isLive = useIsLive();
   // Dim last-known state only AFTER a drop (`reconnecting`), never on the
   // first-ever `connecting` — the initial paint must not arrive pre-dimmed (AC3).
@@ -60,9 +62,28 @@ export function SessionsView(): React.JSX.Element {
       className={cn('grid gap-3 transition-opacity sm:grid-cols-2', reconnecting && 'opacity-60')}
       aria-label="Sessions"
     >
+      {/* Keyboard-first attach (UX-DR6): `a` on the focused tile opens its
+          terminal. This is a focusable shortcut region — full roving-tabindex /
+          listbox semantics arrive with the command palette (a later story); the
+          tile's own controls (Attach/Terminate/Resolve) stay individually
+          reachable and are the primary accessible affordances. */}
+      {/* eslint-disable jsx-a11y/no-static-element-interactions, jsx-a11y/no-noninteractive-tabindex */}
       {sortAwaitingFirst(sessions).map((session) => (
-        <SessionTile key={session.id} session={session} />
+        <div
+          key={session.id}
+          tabIndex={0}
+          onKeyDown={(e) => {
+            if (e.key === 'a' && ATTACHABLE.has(session.status)) {
+              e.preventDefault();
+              void navigate({ to: '/sessions/$sessionId', params: { sessionId: session.id } });
+            }
+          }}
+          className="rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <SessionTile session={session} />
+        </div>
       ))}
+      {/* eslint-enable jsx-a11y/no-static-element-interactions, jsx-a11y/no-noninteractive-tabindex */}
     </div>
   );
 }

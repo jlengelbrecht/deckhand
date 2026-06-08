@@ -18,6 +18,25 @@ describe('agent env loader (FR-4, NFR-2)', () => {
     expect(result.env.logLevel).toBe('info');
   });
 
+  it('derives the terminal-ingest URL from the connect URL when not configured (Story 2.4)', () => {
+    const result = validateEnv(GOOD);
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.env.controlPlaneTerminalWsUrl).toBe(
+      'wss://deckhand.example/api/v1/agents/terminal',
+    );
+  });
+
+  it('honors an explicit CONTROL_PLANE_TERMINAL_WS_URL and validates it as ws(s)', () => {
+    const ok = validateEnv({ ...GOOD, CONTROL_PLANE_TERMINAL_WS_URL: 'wss://edge.example/term' });
+    expect(ok.success).toBe(true);
+    if (ok.success) expect(ok.env.controlPlaneTerminalWsUrl).toBe('wss://edge.example/term');
+
+    const bad = validateEnv({ ...GOOD, CONTROL_PLANE_TERMINAL_WS_URL: 'https://nope' });
+    expect(bad.success).toBe(false);
+    if (!bad.success) expect(bad.message).toContain('CONTROL_PLANE_TERMINAL_WS_URL');
+  });
+
   it('fails fast naming a missing required variable', () => {
     const result = validateEnv({ ...GOOD, DECKHAND_HOST_ID: undefined });
     expect(result.success).toBe(false);

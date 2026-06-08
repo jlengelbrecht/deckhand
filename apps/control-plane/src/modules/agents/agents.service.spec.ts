@@ -211,6 +211,11 @@ describe('AgentsService (Story 2.1)', () => {
       'ws-tunnel-transport.ts',
       '../sessions/sessions.service.ts',
       '../sessions/sessions.controller.ts',
+      // Story 2.4: the terminal relay pumps opaque bytes between two
+      // authenticated peers — it must spawn no process and run no command.
+      '../terminal/terminal-relay.service.ts',
+      '../terminal/browser-terminal.gateway.ts',
+      '../terminal/agent-terminal.gateway.ts',
     ];
     for (const file of files) {
       const source = readFileSync(join(here, file), 'utf8');

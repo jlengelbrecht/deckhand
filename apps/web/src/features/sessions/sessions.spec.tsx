@@ -1,9 +1,7 @@
-import { QueryClientProvider } from '@tanstack/react-query';
 import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { SessionStatus, SessionSummary } from '@deckhand/contracts';
-import { createQueryClient } from '@/lib/query';
 import { RealtimeProvider, type SocketLike } from '@/lib/realtime/realtime-context';
 import { renderWithRouter } from '@/test/render-router';
 import { SessionStatePill } from './session-state-pill';
@@ -73,6 +71,22 @@ describe('SessionTile (UX-DR5)', () => {
     await renderWithRouter(<SessionTile session={baseSession({ status: 'spawning' })} />);
     expect(screen.queryByRole('button', { name: 'Terminate' })).toBeNull();
   });
+
+  it('offers Attach → /sessions/$sessionId on an attachable session (FR-7, Story 2.4)', async () => {
+    await renderWithRouter(<SessionTile session={baseSession({ status: 'running' })} />);
+    const attach = screen.getByRole('link', { name: 'Attach' });
+    expect(attach).toHaveAttribute('href', '/sessions/ses_01JABCDEFGHJKMNPQRSTVWXYZ0');
+  });
+
+  it('does not offer Attach on a still-spawning session (no PTY yet)', async () => {
+    await renderWithRouter(<SessionTile session={baseSession({ status: 'spawning' })} />);
+    expect(screen.queryByRole('link', { name: 'Attach' })).toBeNull();
+  });
+
+  it('does not offer Attach on a terminal session', async () => {
+    await renderWithRouter(<SessionTile session={baseSession({ status: 'exited' })} />);
+    expect(screen.queryByRole('link', { name: 'Attach' })).toBeNull();
+  });
 });
 
 describe('terminate destructive confirm (AC4)', () => {
@@ -112,6 +126,26 @@ describe('SessionsView (UX-DR5/DR20)', () => {
     expect(await screen.findByText('No sessions running.')).toBeInTheDocument();
   });
 
+  it('wraps each tile in a focusable target for the `a`-to-attach shortcut (UX-DR6)', async () => {
+    vi.mocked(api.getSessions).mockResolvedValue([baseSession({ status: 'running' })]);
+    const user = userEvent.setup();
+    const { container } = await renderWithRouter(<SessionsView />, { initialPath: '/sessions' });
+
+    await screen.findByText('Running');
+    const wrapper = container.querySelector('[tabindex="0"]');
+    expect(wrapper).not.toBeNull();
+    expect(wrapper?.className).toContain('focus-visible:ring-ring');
+
+    // Pressing `a` on the focused tile navigates to its terminal without error
+    // (the destination route render is exercised in routes.spec).
+    (wrapper as HTMLElement).focus();
+    await user.keyboard('a');
+    expect(screen.getByRole('link', { name: 'Attach' })).toHaveAttribute(
+      'href',
+      '/sessions/ses_01JABCDEFGHJKMNPQRSTVWXYZ0',
+    );
+  });
+
   it('sorts a blocked session first (unmissable, AC5)', async () => {
     vi.mocked(api.getSessions).mockResolvedValue([
       baseSession({ id: 'ses_running', status: 'running', createdAt: '2026-06-08T13:00:00.000Z' }),
@@ -136,12 +170,13 @@ describe('SessionsView (UX-DR5/DR20)', () => {
       sockets.push(s);
       return s;
     };
-    render(
-      <QueryClientProvider client={createQueryClient()}>
-        <RealtimeProvider url={() => 'ws://test'} createSocket={createSocket}>
-          <SessionsView />
-        </RealtimeProvider>
-      </QueryClientProvider>,
+    // SessionsView now uses the router (Attach link + `a`-shortcut navigate), so
+    // mount it inside a router; the realtime provider supplies the fake socket.
+    await renderWithRouter(
+      <RealtimeProvider url={() => 'ws://test'} createSocket={createSocket}>
+        <SessionsView />
+      </RealtimeProvider>,
+      { initialPath: '/sessions' },
     );
 
     await waitFor(() => expect(api.getSessions).toHaveBeenCalledTimes(1));

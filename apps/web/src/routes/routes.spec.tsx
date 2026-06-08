@@ -62,6 +62,12 @@ describe('shell routes', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Portfolio' })).toBeInTheDocument();
   });
 
+  it('renders the terminal surface at /sessions/$sessionId (Story 2.4)', async () => {
+    await renderApp('/sessions/ses_01JABCDEFGHJKMNPQRSTVWXYZ0');
+    expect(screen.getByRole('heading', { level: 1, name: 'Terminal' })).toBeInTheDocument();
+    expect(screen.getByRole('application', { name: 'Session terminal' })).toBeInTheDocument();
+  });
+
   it('navigates between surfaces via the nav rail', async () => {
     const user = userEvent.setup();
     await renderApp('/portfolio');

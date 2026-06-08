@@ -25,5 +25,8 @@ import { SessionsService } from './sessions.service.js';
   imports: [ProjectsModule, AgentsModule, SafetyModule, AuditModule, RealtimeModule],
   controllers: [SessionsController],
   providers: [SessionsService, { provide: SESSION_RECONCILER, useExisting: SessionsService }],
+  // Exported so TerminalModule (Story 2.4) can resolve operator-scoped session
+  // ownership before opening a terminal stream.
+  exports: [SessionsService],
 })
 export class SessionsModule {}

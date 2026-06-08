@@ -10,7 +10,13 @@ import {
 import type { ReactNode } from 'react';
 import { createQueryClient } from '@/lib/query';
 
-const NAV_PATHS = ['/portfolio', '/sessions', '/decisions', '/settings'] as const;
+const NAV_PATHS = [
+  '/portfolio',
+  '/sessions',
+  '/sessions/$sessionId',
+  '/decisions',
+  '/settings',
+] as const;
 
 // Test helper: mounts arbitrary UI inside a real memory router whose tree knows
 // the four shell paths, so <Link>s resolve and active state works. Returns once

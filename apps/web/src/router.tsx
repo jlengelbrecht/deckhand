@@ -17,6 +17,7 @@ import { DecisionsRoute } from '@/routes/decisions';
 import { LoginRoute } from '@/routes/login';
 import { PortfolioRoute } from '@/routes/portfolio';
 import { SessionsRoute } from '@/routes/sessions';
+import { SessionTerminalRoute } from '@/routes/session-terminal';
 import { SettingsRoute } from '@/routes/settings';
 import { SetupRoute } from '@/routes/setup';
 
@@ -104,6 +105,11 @@ const sessionsRoute = createRoute({
   path: '/sessions',
   component: SessionsRoute,
 });
+const sessionTerminalRoute = createRoute({
+  getParentRoute: () => authedLayoutRoute,
+  path: '/sessions/$sessionId',
+  component: SessionTerminalRoute,
+});
 const decisionsRoute = createRoute({
   getParentRoute: () => authedLayoutRoute,
   path: '/decisions',
@@ -122,6 +128,7 @@ const routeTree = rootRoute.addChildren([
   authedLayoutRoute.addChildren([
     portfolioRoute,
     sessionsRoute,
+    sessionTerminalRoute,
     decisionsRoute,
     settingsRoute,
   ]),

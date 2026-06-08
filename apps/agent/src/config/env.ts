@@ -44,6 +44,24 @@ const envSchema = z.object({
   // Required: the registered host this Agent claims to be (`host_…` ULID). The
   // Control Plane validates it against the token owner before registering (AC3).
   DECKHAND_HOST_ID: hostIdSchema,
+  // Optional (Story 2.4): the Control Plane terminal-ingest endpoint the Agent
+  // dials back for a web-terminal PTY stream (FR-7). Defaults to the connect URL
+  // with `/agents/connect` swapped for `/agents/terminal` (same host + creds).
+  // Must be a ws(s) URL — the dial-back is outbound, like the MCP channel (AC2).
+  CONTROL_PLANE_TERMINAL_WS_URL: z
+    .string()
+    .refine(
+      (v) => {
+        try {
+          const u = new URL(v);
+          return (u.protocol === 'ws:' || u.protocol === 'wss:') && u.host.length > 0;
+        } catch {
+          return false;
+        }
+      },
+      { message: 'CONTROL_PLANE_TERMINAL_WS_URL must be a ws:// or wss:// URL' },
+    )
+    .optional(),
   // Optional: log verbosity. Defaults to `info`.
   AGENT_LOG_LEVEL: z
     .enum(['debug', 'info', 'warn', 'error'], {
@@ -58,9 +76,25 @@ const envSchema = z.object({
   AGENT_SKIP_PERMISSIONS_FLAG: z.string().min(1).default(DEFAULT_SKIP_PERMISSIONS_FLAG),
 });
 
+/**
+ * Derive the terminal-ingest dial-back URL from the MCP connect URL when not
+ * explicitly configured (Story 2.4): swap a trailing `/agents/connect` for
+ * `/agents/terminal`, else fall back to the canonical `/api/v1/agents/terminal`
+ * on the same host/scheme.
+ */
+export function deriveTerminalWsUrl(connectUrl: string): string {
+  const u = new URL(connectUrl);
+  u.pathname = u.pathname.endsWith('/agents/connect')
+    ? u.pathname.replace(/\/agents\/connect$/, '/agents/terminal')
+    : '/api/v1/agents/terminal';
+  return u.toString();
+}
+
 /** Validated, camelCase Agent configuration. */
 export interface AgentEnv {
   controlPlaneWsUrl: string;
+  /** Control Plane terminal-ingest endpoint the Agent dials back (Story 2.4). */
+  controlPlaneTerminalWsUrl: string;
   /** The `dk_…` scoped bearer token. SECRET — never log this. */
   agentToken: string;
   hostId: string;
@@ -90,6 +124,9 @@ export function validateEnv(source: Record<string, unknown> = process.env): Vali
       success: true,
       env: {
         controlPlaneWsUrl: parsed.data.CONTROL_PLANE_WS_URL,
+        controlPlaneTerminalWsUrl:
+          parsed.data.CONTROL_PLANE_TERMINAL_WS_URL ??
+          deriveTerminalWsUrl(parsed.data.CONTROL_PLANE_WS_URL),
         agentToken: parsed.data.DECKHAND_AGENT_TOKEN,
         hostId: parsed.data.DECKHAND_HOST_ID,
         logLevel: parsed.data.AGENT_LOG_LEVEL,

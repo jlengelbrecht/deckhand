@@ -6,4 +6,5 @@ export * from './ids.js';
 export * from './events/index.js';
 export * from './api/index.js';
 export * from './mcp/index.js';
+export * from './terminal/index.js';
 export * from './openapi.js';

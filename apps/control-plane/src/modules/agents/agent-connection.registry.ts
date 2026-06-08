@@ -1,6 +1,11 @@
 import { Injectable, Logger } from '@nestjs/common';
 import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { mcpListSessions, mcpSpawnSession, mcpTerminateSession } from '@deckhand/contracts';
+import {
+  mcpListSessions,
+  mcpOpenTerminalStream,
+  mcpSpawnSession,
+  mcpTerminateSession,
+} from '@deckhand/contracts';
 import type { z } from 'zod';
 import { withTimeout } from '../../common/with-timeout.js';
 
@@ -9,10 +14,13 @@ const SPAWN_TIMEOUT_MS = 30_000;
 /** Terminate + the reconcile probe are quick round-trips — bound them tighter. */
 const TERMINATE_TIMEOUT_MS = 10_000;
 const LIST_TIMEOUT_MS = 10_000;
+/** Opening a terminal stream is a quick signal — the Agent dials back async. */
+const OPEN_STREAM_TIMEOUT_MS = 10_000;
 
 export type SpawnSessionArgs = z.infer<typeof mcpSpawnSession.args>;
 export type SpawnSessionResult = z.infer<typeof mcpSpawnSession.result>;
 export type TerminateSessionResult = z.infer<typeof mcpTerminateSession.result>;
+export type OpenTerminalStreamResult = z.infer<typeof mcpOpenTerminalStream.result>;
 
 /** A live, registered Agent connection (the MCP client over its outbound socket). */
 export interface AgentConnection {
@@ -149,5 +157,32 @@ export class AgentConnectionRegistry {
       throw new AgentCommandError(detail);
     }
     return mcpListSessions.result.parse(result.structuredContent).sessionIds;
+  }
+
+  /**
+   * Signal a host's Agent to open a terminal PTY stream for a session (FR-7;
+   * Story 2.4). Same shape as the other commands: live-client lookup
+   * ({@link NoLiveAgentError} when absent), bounded typed `openTerminalStream`
+   * call, contract-validated `{ streamId }`, {@link AgentCommandError} on an
+   * agent-reported failure (e.g. the session is no longer tracked). The byte
+   * stream does NOT ride this call — the Agent dials a separate raw socket back
+   * to the terminal-ingest gateway carrying the returned `streamId`.
+   */
+  async openTerminalStream(hostId: string, sessionId: string): Promise<OpenTerminalStreamResult> {
+    const conn = this.connections.get(hostId);
+    if (!conn) {
+      throw new NoLiveAgentError(hostId);
+    }
+    const result = (await withTimeout(
+      conn.client.callTool({ name: mcpOpenTerminalStream.name, arguments: { sessionId } }),
+      OPEN_STREAM_TIMEOUT_MS,
+      'openTerminalStream timed out',
+    )) as { isError?: boolean; structuredContent?: unknown; content?: { text?: string }[] };
+
+    if (result.isError) {
+      const detail = result.content?.[0]?.text ?? 'agent reported an error';
+      throw new AgentCommandError(detail);
+    }
+    return mcpOpenTerminalStream.result.parse(result.structuredContent);
   }
 }
