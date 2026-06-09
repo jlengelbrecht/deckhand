@@ -77,4 +77,11 @@ describe('shell routes', () => {
     ).toBeInTheDocument();
     expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
   });
+
+  it('Portfolio onboarding "Register a host" routes to Settings (CTA was inert)', async () => {
+    const user = userEvent.setup();
+    await renderApp('/portfolio');
+    await user.click(screen.getByRole('button', { name: 'Register a host' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
+  });
 });
