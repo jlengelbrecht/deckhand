@@ -1,4 +1,4 @@
-import { Injectable, Logger, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, Optional, type OnModuleDestroy, type OnModuleInit } from '@nestjs/common';
 import { AgentConnectionRegistry, NoLiveAgentError } from '../agents/agent-connection.registry.js';
 import { ApprovalsService } from './approvals.service.js';
 
@@ -32,7 +32,10 @@ export class ApprovalAwaitCoordinator implements OnModuleInit, OnModuleDestroy {
   constructor(
     private readonly registry: AgentConnectionRegistry,
     private readonly approvals: ApprovalsService,
-    /** Injectable for tests; defaults to a real timer sleep. */
+    /** Injectable for tests; defaults to a real timer sleep. `@Optional()` so Nest
+     * injects `undefined` (→ the default applies) instead of trying to resolve the
+     * function type as a provider — without it the CP cannot boot. */
+    @Optional()
     private readonly sleep: (ms: number) => Promise<void> = (ms) =>
       new Promise((r) => setTimeout(r, ms)),
   ) {}
