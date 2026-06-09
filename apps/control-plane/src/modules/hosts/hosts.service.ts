@@ -4,6 +4,7 @@ import {
   type HostCreateRequest,
   type HostReachability,
   type HostSummary,
+  type RemoteDesktopType,
   id,
 } from '@deckhand/contracts';
 import { PrismaService } from '../../db/prisma.service.js';
@@ -17,6 +18,7 @@ interface HostRow {
   reachability: string;
   agentId: string | null;
   lastSeenAt: Date | null;
+  remoteDesktopType: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -29,6 +31,7 @@ function toSummary(row: HostRow): HostSummary {
     reachability: row.reachability as HostReachability,
     agentId: row.agentId,
     lastSeenAt: row.lastSeenAt ? row.lastSeenAt.toISOString() : null,
+    remoteDesktopType: row.remoteDesktopType as RemoteDesktopType | null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -101,6 +104,82 @@ export class HostsService {
       throw new NotFoundException(problem(404, 'Not Found', 'No such host.'));
     }
     return toSummary(row);
+  }
+
+  /**
+   * Mark a host reachable because a Per-Host Agent registered (FR-4, AC4; Story
+   * 2.1). Records the connection's `agt_` id and stamps `lastSeenAt`. Writes the
+   * Story-1.6 columns that were read-only until an Agent connected. Callers
+   * (AgentsService) validate host ownership via {@link get} BEFORE calling this,
+   * so the update is keyed by id alone. `remoteDesktopType` is the capability the
+   * Agent declared in its reportHealth reply (Story 2.6) — `null` clears it.
+   */
+  async markReachable(
+    hostId: string,
+    agentId: string,
+    remoteDesktopType: RemoteDesktopType | null = null,
+  ): Promise<HostSummary> {
+    try {
+      const row = await this.prisma.client.host.update({
+        where: { id: hostId },
+        data: { reachability: 'reachable', agentId, lastSeenAt: new Date(), remoteDesktopType },
+      });
+      return toSummary(row);
+    } catch (err) {
+      // The host can be deleted between the caller's ownership `get()` and this
+      // write (TOCTOU). Surface it as a 404 the gateway can close on, never a 500.
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
+        throw new NotFoundException(problem(404, 'Not Found', 'No such host.'));
+      }
+      throw err;
+    }
+  }
+
+  /**
+   * Mark a host unreachable because its Agent channel dropped (NFR-5; Story 2.1).
+   * **Compare-and-set on `agentId`**: only the connection that currently owns the
+   * host may flip it, so a stale teardown from an old socket can never down a host
+   * a newer connection just re-registered (reconnect-churn flap). Clears `agentId`
+   * but preserves `lastSeenAt`. Returns the updated summary, or `null` when the
+   * write was a no-op (a newer agent owns the host, or it was deleted mid-session).
+   */
+  async markUnreachable(hostId: string, agentId: string): Promise<HostSummary | null> {
+    const current = await this.prisma.client.host.findFirst({ where: { id: hostId } });
+    if (!current || current.agentId !== agentId) return null; // stale connection or gone
+    try {
+      const row = await this.prisma.client.host.update({
+        where: { id: hostId },
+        data: { reachability: 'unreachable', agentId: null },
+      });
+      return toSummary(row);
+    } catch (err) {
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') return null;
+      throw err;
+    }
+  }
+
+  /**
+   * Bump `lastSeenAt` on a health tick without changing reachability (Story 2.1).
+   * Also refreshes the host's remote-desktop capability from the Agent's
+   * reportHealth declaration (Story 2.6) so a host that gains/loses its VNC server
+   * tracks within one poll interval; `null` clears it.
+   */
+  async recordHealthTick(
+    hostId: string,
+    remoteDesktopType: RemoteDesktopType | null = null,
+  ): Promise<void> {
+    try {
+      await this.prisma.client.host.update({
+        where: { id: hostId },
+        data: { lastSeenAt: new Date(), remoteDesktopType },
+      });
+    } catch (err) {
+      // A host deleted mid-session is a no-op tick, NOT an error — never let it
+      // surface as an unhandled rejection that the poll loop would misread as
+      // "agent unhealthy".
+      if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') return;
+      throw err;
+    }
   }
 
   /**

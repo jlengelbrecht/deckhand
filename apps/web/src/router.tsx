@@ -11,11 +11,13 @@ import type { AuthSession } from '@deckhand/contracts';
 import { EmptyState } from '@/components/empty-state';
 import { AppShell } from '@/components/layout/app-shell';
 import { Surface } from '@/components/layout/surface';
+import { RealtimeProvider } from '@/lib/realtime/realtime-context';
 import { getSession } from '@/features/auth/auth-api';
 import { DecisionsRoute } from '@/routes/decisions';
 import { LoginRoute } from '@/routes/login';
 import { PortfolioRoute } from '@/routes/portfolio';
 import { SessionsRoute } from '@/routes/sessions';
+import { SessionTerminalRoute } from '@/routes/session-terminal';
 import { SettingsRoute } from '@/routes/settings';
 import { SetupRoute } from '@/routes/setup';
 
@@ -82,10 +84,14 @@ const authedLayoutRoute = createRoute({
     if (session.setupRequired) throw redirect({ to: '/setup', replace: true });
     if (!session.authenticated) throw redirect({ to: '/login', replace: true });
   },
+  // Mount the single browser WS client for the authenticated app (Story 2.3) so
+  // live status + the reconnect strip span every surface.
   component: () => (
-    <AppShell>
-      <Outlet />
-    </AppShell>
+    <RealtimeProvider>
+      <AppShell>
+        <Outlet />
+      </AppShell>
+    </RealtimeProvider>
   ),
 });
 
@@ -98,6 +104,11 @@ const sessionsRoute = createRoute({
   getParentRoute: () => authedLayoutRoute,
   path: '/sessions',
   component: SessionsRoute,
+});
+const sessionTerminalRoute = createRoute({
+  getParentRoute: () => authedLayoutRoute,
+  path: '/sessions/$sessionId',
+  component: SessionTerminalRoute,
 });
 const decisionsRoute = createRoute({
   getParentRoute: () => authedLayoutRoute,
@@ -117,6 +128,7 @@ const routeTree = rootRoute.addChildren([
   authedLayoutRoute.addChildren([
     portfolioRoute,
     sessionsRoute,
+    sessionTerminalRoute,
     decisionsRoute,
     settingsRoute,
   ]),

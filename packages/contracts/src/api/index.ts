@@ -4,6 +4,15 @@
 // Story 1.1 ships the minimal set needed to make the pipeline + drift gate real;
 // the full surface lands with the Secure API (Story 1.5).
 import { z } from 'zod';
+import {
+  agentIdSchema,
+  approvalIdSchema,
+  hostIdSchema,
+  operatorIdSchema,
+  projectIdSchema,
+  sessionIdSchema,
+  tokenIdSchema,
+} from '../ids.js';
 
 /** Liveness/readiness payload for GET /health. */
 export const healthSchema = z.object({
@@ -37,7 +46,7 @@ export const authSessionSchema = z.object({
   setupRequired: z.boolean(),
   operator: z
     .object({
-      id: z.string(),
+      id: operatorIdSchema,
       email: z.string(),
     })
     .nullable(),
@@ -90,6 +99,27 @@ export const API_SCOPES = [
   'hosts:write',
   'projects:read',
   'projects:write',
+  // A Per-Host Agent presents a token scoped to exactly this to open its
+  // outbound MCP channel (FR-4, AC2; Story 2.1). Carries no REST authority.
+  'agents:connect',
+  // Coding-Agent session control (FR-5/FR-6; Story 2.2 spawn, 2.3 list/attach/
+  // terminate). `sessions:write` authorizes spawn (and later terminate);
+  // `sessions:read` authorizes list/get.
+  'sessions:read',
+  'sessions:write',
+  // Open a terminal PTY stream to an OWNED session (FR-7; Story 2.4). Distinct
+  // from `sessions:write` (lifecycle) so a token can attach a terminal without
+  // being able to terminate — least-privilege. The operator session cookie
+  // carries full authority (empty scopes); a scoped token must carry this.
+  // REUSED for the remote-desktop pane (FR-8; Story 2.6, AC2 "same auth as the
+  // terminal") — attaching a desktop stream is the same authority as a terminal,
+  // so no new scope is minted.
+  'sessions:attach',
+  // Resolve a hook-gate approval (approve/deny) for an OWNED session (FR-13;
+  // Story 2.5). Distinct from `sessions:write` (lifecycle) and `sessions:attach`
+  // (terminal) — least-privilege. The operator session cookie carries full
+  // authority (empty scopes); a scoped token must carry this.
+  'sessions:approve',
 ] as const;
 export const apiScopeSchema = z.enum(API_SCOPES);
 export type ApiScope = z.infer<typeof apiScopeSchema>;
@@ -109,7 +139,7 @@ export type TokenIssueRequest = z.infer<typeof tokenIssueRequestSchema>;
  * at rest only its SHA-256 hash is stored and it is never returned again.
  */
 export const tokenIssuedSchema = z.object({
-  id: z.string(),
+  id: tokenIdSchema,
   name: z.string(),
   scopes: z.array(apiScopeSchema),
   token: z.string(),
@@ -119,7 +149,7 @@ export type TokenIssued = z.infer<typeof tokenIssuedSchema>;
 
 /** GET /api/v1/tokens — token metadata; NEVER includes the secret/hash. */
 export const tokenSummarySchema = z.object({
-  id: z.string(),
+  id: tokenIdSchema,
   name: z.string(),
   scopes: z.array(apiScopeSchema),
   createdAt: z.iso.datetime(),
@@ -135,9 +165,9 @@ export type TokenSummary = z.infer<typeof tokenSummarySchema>;
  */
 export const identityResponseSchema = z.object({
   principalKind: principalKindSchema,
-  operatorId: z.string(),
+  operatorId: operatorIdSchema,
   scopes: z.array(z.string()),
-  tokenId: z.string().nullable(),
+  tokenId: tokenIdSchema.nullable(),
 });
 export type IdentityResponse = z.infer<typeof identityResponseSchema>;
 
@@ -153,6 +183,18 @@ export type IdentityResponse = z.infer<typeof identityResponseSchema>;
 export const hostReachabilitySchema = z.enum(['unknown', 'reachable', 'unreachable']);
 export type HostReachability = z.infer<typeof hostReachabilitySchema>;
 
+/**
+ * A host's remote-desktop capability (FR-8, AR-12; Story 2.6). VNC is the
+ * universal default; RDP is optional per host (config-advertised — only VNC is
+ * rendered in v1, RDP is reserved). The Per-Host Agent is the source of truth: it
+ * declares this in its `reportHealth` reply from its own env config, and the
+ * Control Plane mirrors it onto the host row. `null` (absent) ⇒ no remote desktop
+ * configured — the operator's desktop pane is simply not offered (terminal-only
+ * fallback, AC3).
+ */
+export const remoteDesktopTypeSchema = z.enum(['vnc', 'rdp']);
+export type RemoteDesktopType = z.infer<typeof remoteDesktopTypeSchema>;
+
 /** POST /api/v1/hosts — register a Dev VM. */
 export const hostCreateRequestSchema = z.object({
   name: z.string().trim().min(1).max(100),
@@ -162,12 +204,16 @@ export type HostCreateRequest = z.infer<typeof hostCreateRequestSchema>;
 
 /** GET /api/v1/hosts — a registered host. `agentId`/`lastSeenAt` land in Epic 2. */
 export const hostSummarySchema = z.object({
-  id: z.string(),
+  id: hostIdSchema,
   name: z.string(),
   address: z.string(),
   reachability: hostReachabilitySchema,
-  agentId: z.string().nullable(),
+  agentId: agentIdSchema.nullable(),
   lastSeenAt: z.iso.datetime().nullable(),
+  // The host's remote-desktop capability (FR-8; Story 2.6), mirrored from the
+  // Agent's `reportHealth` declaration. `null` ⇒ not configured: the web hides
+  // the desktop pane and the browser gateway refuses an attach (AC3).
+  remoteDesktopType: remoteDesktopTypeSchema.nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -183,7 +229,7 @@ export const projectCreateRequestSchema = z.object({
   repoUrl: z.string().trim().min(1).max(500),
   framework: projectFrameworkSchema,
   hostIds: z
-    .array(z.string())
+    .array(hostIdSchema)
     .min(1)
     .refine((h) => new Set(h).size === h.length, { message: 'hostIds must be unique' }),
 });
@@ -191,15 +237,141 @@ export type ProjectCreateRequest = z.infer<typeof projectCreateRequestSchema>;
 
 /** GET /api/v1/projects — a registered project with its bound host ids. */
 export const projectSummarySchema = z.object({
-  id: z.string(),
+  id: projectIdSchema,
   name: z.string(),
   repoUrl: z.string(),
   framework: projectFrameworkSchema,
-  hostIds: z.array(z.string()),
+  hostIds: z.array(hostIdSchema),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
 export type ProjectSummary = z.infer<typeof projectSummarySchema>;
+
+// --- Coding-Agent sessions (FR-5/FR-6; Story 2.2) --------------------------
+// The operator spawns a Coding-Agent session on a registered, reachable host
+// bound to a project. `normal` is interactive; `unattended` is skip-permissions
+// and is refused until a Safety Envelope is active (AR-16, Epic 5). The Session
+// is the `ses_` domain entity — distinct from the `OperatorSession` auth row.
+// Story 2.3 completes the lifecycle: spawn sets `spawning` → `running` | `failed`;
+// terminate sets `terminated`; a process that ends on its own is reconciled to
+// `exited`; `blocked` (awaiting the human) is *rendered* here but *driven* by the
+// hook-gating callback in Story 2.5. Every transition fans out a versioned
+// `session.status.changed` event (see ../events).
+
+/** Interactive (`normal`) vs skip-permissions (`unattended`) spawn (FR-5). */
+export const sessionModeSchema = z.enum(['normal', 'unattended']);
+export type SessionMode = z.infer<typeof sessionModeSchema>;
+
+/**
+ * A session's lifecycle state (Story 2.3 full surface):
+ * - `spawning`/`running`/`failed` — the spawn path (Story 2.2).
+ * - `terminated` — the operator terminated it (AC4).
+ * - `exited` — the Coding-Agent process ended on its own (reconciled, AC2).
+ * - `blocked` — awaiting the human; rendered amber + sorts first (AC5). No path
+ *   sets it in 2.3 — Story 2.5's hook-gating callback drives it.
+ */
+export const sessionStatusSchema = z.enum([
+  'spawning',
+  'running',
+  'blocked',
+  'terminated',
+  'exited',
+  'failed',
+]);
+export type SessionStatus = z.infer<typeof sessionStatusSchema>;
+
+/** POST /api/v1/sessions — spawn a session on a bound host+project (AC1). */
+export const sessionSpawnRequestSchema = z.object({
+  hostId: hostIdSchema,
+  projectId: projectIdSchema,
+  mode: sessionModeSchema,
+});
+export type SessionSpawnRequest = z.infer<typeof sessionSpawnRequestSchema>;
+
+/**
+ * GET/POST /api/v1/sessions — a spawned session. `agentPid`/`startedAt` are the
+ * Agent-reported OS pid + start time (observability, NFR-6), null until the
+ * Coding-Agent process is confirmed running. `endedAt` is set when the session
+ * reaches a terminal state (`terminated`/`exited`/`failed`). `blockedReason` is
+ * the inline prompt shown on a blocked tile (AC5) — always null in 2.3; Story
+ * 2.5's hook-gating callback populates it.
+ */
+export const sessionSummarySchema = z.object({
+  id: sessionIdSchema,
+  hostId: hostIdSchema,
+  projectId: projectIdSchema,
+  mode: sessionModeSchema,
+  status: sessionStatusSchema,
+  agentPid: z.number().int().nonnegative().nullable(),
+  startedAt: z.iso.datetime().nullable(),
+  endedAt: z.iso.datetime().nullable(),
+  blockedReason: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type SessionSummary = z.infer<typeof sessionSummarySchema>;
+
+// --- Co-pilot hook-gate approvals (FR-13 / AR-17; Story 2.5) ----------------
+// When the session's Coding-Agent fires a `PreToolUse` hook for a gated tool
+// call (MCP + Bash/Edit/Write by default) and no always-allow rule matches, the
+// session goes `blocked` and the operator approves/denies inline in the terminal
+// (UX-DR6). The decision is a REST mutation; the result reconciles via the
+// `session.approval.*` WS events (UX-DR20).
+
+/** A hook-gate approval's lifecycle state. */
+export const approvalStatusSchema = z.enum(['pending', 'approved', 'denied', 'expired']);
+export type ApprovalStatus = z.infer<typeof approvalStatusSchema>;
+
+/**
+ * Bounds on the agent-supplied gate strings (Story 2.5 review). The agent's
+ * `describeTool` populates these host-side (AR-24) and they flow into a persisted
+ * DB row + the inline browser prompt — cap them generously (a real command / path /
+ * canonical-JSON input fits) but never unbounded. Home is `api` (the lowest layer
+ * `mcp` and `events` both already import from — avoids an import cycle); the agent
+ * truncates to these so a legit-but-huge value is bounded, not fail-closed-rejected.
+ */
+export const APPROVAL_TOOL_NAME_MAX = 256;
+export const APPROVAL_TOOL_SUMMARY_MAX = 8_192;
+export const APPROVAL_RULE_SIGNATURE_MAX = 8_192;
+/** Max decision reason — matches the MCP `resolveApproval` arg cap. */
+export const APPROVAL_REASON_MAX = 500;
+
+/**
+ * POST /api/v1/sessions/{sessionId}/approvals/{approvalId} — the operator's
+ * decision. `scope: 'always'` on an approve records an always-allow rule so
+ * matching future calls auto-approve without re-prompting (AC3); `once` is a
+ * one-off. A deny is always one-off — `scope: 'always'` with `deny` is rejected as
+ * contradictory rather than silently ignored.
+ */
+export const resolveApprovalRequestSchema = z
+  .object({
+    decision: z.enum(['approve', 'deny']),
+    scope: z.enum(['once', 'always']),
+  })
+  .refine((v) => !(v.decision === 'deny' && v.scope === 'always'), {
+    message: 'a deny is always one-off — scope:always is only valid with approve',
+    path: ['scope'],
+  });
+export type ResolveApprovalRequest = z.infer<typeof resolveApprovalRequestSchema>;
+
+/**
+ * GET …/approvals (and the POST result) — a hook-gate approval. `toolSummary` is
+ * the human one-liner shown inline (e.g. `` Bash: `npm test` ``). `scope`/`reason`
+ * /`resolvedAt` are null until the gate is resolved; a denied/expired row keeps
+ * the denial visible in the session (AC4).
+ */
+export const sessionApprovalSummarySchema = z.object({
+  id: approvalIdSchema,
+  sessionId: sessionIdSchema,
+  toolName: z.string().max(APPROVAL_TOOL_NAME_MAX),
+  toolSummary: z.string().max(APPROVAL_TOOL_SUMMARY_MAX),
+  status: approvalStatusSchema,
+  scope: z.enum(['once', 'always']).nullable(),
+  reason: z.string().max(APPROVAL_REASON_MAX).nullable(),
+  requestedAt: z.iso.datetime(),
+  resolvedAt: z.iso.datetime().nullable(),
+});
+export type SessionApprovalSummary = z.infer<typeof sessionApprovalSummarySchema>;
 
 /**
  * Registry of named API schemas. Each entry becomes a
@@ -222,6 +394,10 @@ export const apiSchemas = {
   HostSummary: hostSummarySchema,
   ProjectCreateRequest: projectCreateRequestSchema,
   ProjectSummary: projectSummarySchema,
+  SessionSpawnRequest: sessionSpawnRequestSchema,
+  SessionSummary: sessionSummarySchema,
+  ResolveApprovalRequest: resolveApprovalRequestSchema,
+  SessionApprovalSummary: sessionApprovalSummarySchema,
 } as const;
 
 export type ApiSchemaName = keyof typeof apiSchemas;

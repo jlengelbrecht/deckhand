@@ -265,6 +265,118 @@ export function buildOpenApiDocument(): Record<string, unknown> {
           },
         },
       },
+      // --- Coding-Agent sessions (FR-5/FR-6, dual-guard) ---------------------
+      '/api/v1/sessions': {
+        post: {
+          operationId: 'spawnSession',
+          summary: 'Spawn a Coding-Agent session on a bound host+project',
+          security: SESSION_OR_TOKEN,
+          requestBody: { content: json('SessionSpawnRequest') },
+          responses: {
+            '201': { description: 'Spawned session', content: json('SessionSummary') },
+            '400': { description: 'Malformed request', content: problem },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (sessions:write)', content: problem },
+            '404': { description: 'Host/project unknown or not bound', content: problem },
+            '409': {
+              description: 'Host unreachable, Safety Envelope required, or per-project cap reached',
+              content: problem,
+            },
+            '502': { description: 'Agent failed to start the session', content: problem },
+          },
+        },
+        get: {
+          operationId: 'listSessions',
+          summary: 'List the operator sessions (running + finished)',
+          security: SESSION_OR_TOKEN,
+          responses: {
+            '200': {
+              description: 'Sessions',
+              content: { 'application/json': { schema: { type: 'array', items: ref('SessionSummary') } } },
+            },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (sessions:read)', content: problem },
+          },
+        },
+      },
+      '/api/v1/sessions/{sessionId}': {
+        get: {
+          operationId: 'getSession',
+          summary: 'Resolve a single session',
+          security: SESSION_OR_TOKEN,
+          parameters: [{ name: 'sessionId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '200': { description: 'Session', content: json('SessionSummary') },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (sessions:read)', content: problem },
+            '404': { description: 'No such session', content: problem },
+          },
+        },
+        delete: {
+          operationId: 'terminateSession',
+          summary: 'Terminate a running session (destructive)',
+          security: SESSION_OR_TOKEN,
+          parameters: [{ name: 'sessionId', in: 'path', required: true, schema: { type: 'string' } }],
+          responses: {
+            '204': { description: 'Terminated' },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (sessions:write)', content: problem },
+            '404': { description: 'No such session', content: problem },
+            '409': {
+              description: 'Session already finished, or its host is unreachable',
+              content: problem,
+            },
+          },
+        },
+      },
+      // --- Co-pilot hook-gate approvals (FR-13/AR-17, dual-guard) ------------
+      '/api/v1/sessions/{sessionId}/approvals': {
+        get: {
+          operationId: 'listSessionApprovals',
+          summary: 'List a session\'s hook-gate approvals (filter by status)',
+          security: SESSION_OR_TOKEN,
+          parameters: [
+            { name: 'sessionId', in: 'path', required: true, schema: { type: 'string' } },
+            {
+              name: 'status',
+              in: 'query',
+              required: false,
+              schema: { type: 'string', enum: ['pending', 'approved', 'denied', 'expired'] },
+            },
+          ],
+          responses: {
+            '200': {
+              description: 'Approvals',
+              content: {
+                'application/json': { schema: { type: 'array', items: ref('SessionApprovalSummary') } },
+              },
+            },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (sessions:read)', content: problem },
+            '404': { description: 'No such session', content: problem },
+          },
+        },
+      },
+      '/api/v1/sessions/{sessionId}/approvals/{approvalId}': {
+        post: {
+          operationId: 'resolveSessionApproval',
+          summary: 'Approve or deny a pending hook-gate (optionally always-allow)',
+          security: SESSION_OR_TOKEN,
+          parameters: [
+            { name: 'sessionId', in: 'path', required: true, schema: { type: 'string' } },
+            { name: 'approvalId', in: 'path', required: true, schema: { type: 'string' } },
+          ],
+          requestBody: { content: json('ResolveApprovalRequest') },
+          responses: {
+            '200': { description: 'Resolved approval', content: json('SessionApprovalSummary') },
+            '400': { description: 'Malformed request', content: problem },
+            '401': { description: 'Not authenticated', content: problem },
+            '403': { description: 'Out of scope (sessions:approve)', content: problem },
+            '404': { description: 'No such session or approval', content: problem },
+            '409': { description: 'Approval already resolved', content: problem },
+          },
+        },
+      },
       // --- Representative scoped resource (FR-9, dual-guard) ------------------
       '/api/v1/identity': {
         get: {

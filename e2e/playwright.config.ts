@@ -56,6 +56,45 @@ export default defineConfig({
       dependencies: ['auth'],
       use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
     },
+    {
+      // Stage 0 (Story 2.4): boot a REAL Per-Host Agent against the e2e Control
+      // Plane (register host + project, mint token, dial in). `teardown` kills it
+      // after the terminal journey. Requires node-pty's native binary (installed).
+      name: 'agent-setup',
+      testMatch: /agent-setup\.spec\.ts/,
+      dependencies: ['auth'],
+      teardown: 'agent-teardown',
+      use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
+    },
+    {
+      name: 'agent-teardown',
+      testMatch: /agent-teardown\.spec\.ts/,
+    },
+    {
+      // Interactive web terminal journey (Story 2.4): spawn a session on the live
+      // agent, attach the browser terminal, round-trip I/O, reattach, terminate.
+      name: 'terminal',
+      testMatch: /terminal\.spec\.ts/,
+      dependencies: ['agent-setup'],
+      use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
+    },
+    {
+      // Hook-gating journey (Story 2.5): drive a gated tool call from the browser
+      // through the full AR-17 path — approve, deny, always-allow — on the live agent.
+      name: 'hook-gating',
+      testMatch: /hook-gating\.spec\.ts/,
+      dependencies: ['agent-setup'],
+      use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
+    },
+    {
+      // Remote-desktop journey (Story 2.6): self-contained — boots its OWN
+      // VNC-advertising agent + a fake VNC server, then verifies the inset noVNC
+      // pane renders beside the terminal and connects over the agent-brokered relay.
+      name: 'remote-desktop',
+      testMatch: /remote-desktop\.spec\.ts/,
+      dependencies: ['auth'],
+      use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
+    },
   ],
   webServer: [
     {

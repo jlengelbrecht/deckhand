@@ -23,6 +23,14 @@ vi.mock('@/features/registry/registry-api', () => ({
   getProjects: () => Promise.resolve([]),
 }));
 
+// Sessions (Story 2.3) fetches the session list. Mock it empty so the surface
+// shows its empty state.
+vi.mock('@/features/sessions/sessions-api', () => ({
+  getSessions: () => Promise.resolve([]),
+  getSession: () => Promise.resolve(null),
+  terminateSession: () => Promise.resolve(),
+}));
+
 async function renderApp(initialPath = '/portfolio'): Promise<void> {
   const router = createAppRouter(createMemoryHistory({ initialEntries: [initialPath] }));
   await router.load();
@@ -38,7 +46,7 @@ async function renderApp(initialPath = '/portfolio'): Promise<void> {
 describe('shell routes', () => {
   it.each([
     ['/portfolio', 'Portfolio', 'No projects yet.'],
-    ['/sessions', 'Sessions', 'No active sessions.'],
+    ['/sessions', 'Sessions', 'No sessions running.'],
     ['/decisions', 'Decisions', 'Nothing needs you right now.'],
     ['/settings', 'Settings', 'No hosts registered yet.'],
   ])('renders %s with its display title + empty state', async (path, title, empty) => {
@@ -54,6 +62,12 @@ describe('shell routes', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Portfolio' })).toBeInTheDocument();
   });
 
+  it('renders the terminal surface at /sessions/$sessionId (Story 2.4)', async () => {
+    await renderApp('/sessions/ses_01JABCDEFGHJKMNPQRSTVWXYZ0');
+    expect(screen.getByRole('heading', { level: 1, name: 'Terminal' })).toBeInTheDocument();
+    expect(screen.getByRole('application', { name: 'Session terminal' })).toBeInTheDocument();
+  });
+
   it('navigates between surfaces via the nav rail', async () => {
     const user = userEvent.setup();
     await renderApp('/portfolio');
@@ -62,5 +76,12 @@ describe('shell routes', () => {
       await screen.findByRole('heading', { level: 1, name: 'Decisions' }),
     ).toBeInTheDocument();
     expect(screen.getByText('Nothing needs you right now.')).toBeInTheDocument();
+  });
+
+  it('Portfolio onboarding "Register a host" routes to Settings (CTA was inert)', async () => {
+    const user = userEvent.setup();
+    await renderApp('/portfolio');
+    await user.click(screen.getByRole('button', { name: 'Register a host' }));
+    expect(await screen.findByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument();
   });
 });

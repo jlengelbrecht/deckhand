@@ -7,10 +7,15 @@ import { ConfigModule } from './config/config.module.js';
 import type { Env } from './config/env.js';
 import { DbModule } from './db/db.module.js';
 import { DatabaseHealthService } from './health/db.health.js';
+import { AgentsModule } from './modules/agents/agents.module.js';
 import { AuthModule } from './modules/auth/auth.module.js';
+import { CoPilotModule } from './modules/co-pilot/co-pilot.module.js';
 import { HostsModule } from './modules/hosts/hosts.module.js';
 import { ProjectsModule } from './modules/projects/projects.module.js';
 import { RealtimeModule } from './modules/realtime/realtime.module.js';
+import { RemoteDesktopModule } from './modules/remote-desktop/remote-desktop.module.js';
+import { SessionsModule } from './modules/sessions/sessions.module.js';
+import { TerminalModule } from './modules/terminal/terminal.module.js';
 
 /**
  * Root module. Built dynamically from the validated {@link Env} so config + the
@@ -31,6 +36,11 @@ export class AppModule {
         HostsModule,
         ProjectsModule,
         RealtimeModule,
+        AgentsModule,
+        SessionsModule,
+        TerminalModule,
+        RemoteDesktopModule,
+        CoPilotModule,
       ],
       controllers: [AppController],
       providers: [

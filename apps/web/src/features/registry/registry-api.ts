@@ -29,6 +29,10 @@ async function unwrap<T>(
 export const getHosts = (): Promise<HostSummary[]> =>
   unwrap<HostSummary[]>(api.GET('/api/v1/hosts'));
 
+/** A single host — carries `remoteDesktopType`, which gates the desktop pane (Story 2.6). */
+export const getHost = (hostId: string): Promise<HostSummary> =>
+  unwrap<HostSummary>(api.GET('/api/v1/hosts/{hostId}', { params: { path: { hostId } } }));
+
 export const createHost = (body: HostCreateRequest): Promise<HostSummary> =>
   unwrap<HostSummary>(api.POST('/api/v1/hosts', { body }));
 

@@ -16,6 +16,13 @@ const API_TARGET = 'http://localhost:3000';
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  // noVNC (the remote-desktop client, Story 2.6) ships ESM with a top-level
+  // `await` (its WebCodecs H.264 capability probe), so the target must be a
+  // TLA-capable baseline — for BOTH the production build AND the dev server's
+  // esbuild dependency pre-bundling. es2022 is a fine floor — noVNC itself
+  // requires a modern browser, and the app's reach is a same-origin homelab UI.
+  build: { target: 'es2022' },
+  optimizeDeps: { esbuildOptions: { target: 'es2022' } },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

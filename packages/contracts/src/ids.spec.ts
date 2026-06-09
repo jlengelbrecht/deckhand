@@ -1,11 +1,24 @@
 import { describe, expect, it } from 'vitest';
-import { ID_PREFIXES, id } from './ids.js';
+import {
+  ID_PREFIXES,
+  agentIdSchema,
+  allowRuleIdSchema,
+  approvalIdSchema,
+  hostIdSchema,
+  id,
+  projectIdSchema,
+  sessionIdSchema,
+  tokenIdSchema,
+} from './ids.js';
 
 describe('prefixed-ULID id helpers', () => {
   const domains = Object.keys(ID_PREFIXES) as Array<keyof typeof ID_PREFIXES>;
 
   it('exposes a factory for every required domain', () => {
     expect(domains.sort()).toEqual([
+      'agent',
+      'allowRule',
+      'approval',
       'card',
       'decision',
       'host',
@@ -63,4 +76,48 @@ describe('prefixed-ULID id helpers', () => {
     expect(id.operator.is(token)).toBe(false);
     expect(id.token.is(id.session.generate())).toBe(false);
   });
+
+  it('mints agent ids with the agt_ prefix (FR-4 Per-Host Agent)', () => {
+    const agent = id.agent.generate();
+    expect(agent.startsWith('agt_')).toBe(true);
+    expect(id.agent.is(agent)).toBe(true);
+    expect(id.host.is(agent)).toBe(false);
+  });
+
+  it('mints approval + allow-rule ids with apr_/aar_ prefixes (FR-13 hook gating)', () => {
+    const approval = id.approval.generate();
+    const rule = id.allowRule.generate();
+    expect(approval.startsWith('apr_')).toBe(true);
+    expect(rule.startsWith('aar_')).toBe(true);
+    expect(id.approval.is(approval)).toBe(true);
+    expect(id.allowRule.is(rule)).toBe(true);
+    // Distinct domains — neither cross-recognises the other or the dec_ log id.
+    expect(id.approval.is(rule)).toBe(false);
+    expect(id.allowRule.is(approval)).toBe(false);
+    expect(id.approval.is(id.decision.generate())).toBe(false);
+  });
+});
+
+// Branded id Zod schemas (resolves the Story 1.1 deferred item) — wire-facing id
+// fields validate prefix + ULID body, and reject a malformed or wrong-domain id.
+describe('branded id Zod schemas', () => {
+  const cases = [
+    { name: 'host', schema: hostIdSchema, good: id.host.generate(), bad: id.session.generate() },
+    { name: 'session', schema: sessionIdSchema, good: id.session.generate(), bad: id.host.generate() },
+    { name: 'project', schema: projectIdSchema, good: id.project.generate(), bad: id.host.generate() },
+    { name: 'agent', schema: agentIdSchema, good: id.agent.generate(), bad: id.host.generate() },
+    { name: 'token', schema: tokenIdSchema, good: id.token.generate(), bad: id.operator.generate() },
+    { name: 'approval', schema: approvalIdSchema, good: id.approval.generate(), bad: id.allowRule.generate() },
+    { name: 'allowRule', schema: allowRuleIdSchema, good: id.allowRule.generate(), bad: id.approval.generate() },
+  ] as const;
+
+  for (const { name, schema, good, bad } of cases) {
+    it(`${name}IdSchema accepts a well-formed id and rejects wrong-domain/garbage`, () => {
+      expect(schema.parse(good)).toBe(good);
+      expect(schema.safeParse(bad).success).toBe(false);
+      expect(schema.safeParse('not-an-id').success).toBe(false);
+      expect(schema.safeParse(`${name}_short`).success).toBe(false);
+      expect(schema.safeParse(42).success).toBe(false);
+    });
+  }
 });

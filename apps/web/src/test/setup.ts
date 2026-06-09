@@ -47,6 +47,16 @@ if (typeof window !== 'undefined' && !window.localStorage) {
   Object.defineProperty(window, 'localStorage', { value: mem, configurable: true });
 }
 
+// jsdom does not implement ResizeObserver; the terminal pane (Story 2.4) uses it
+// to re-fit xterm. A no-op shim is enough — tests drive resize explicitly.
+if (typeof globalThis !== 'undefined' && typeof globalThis.ResizeObserver !== 'function') {
+  globalThis.ResizeObserver = class {
+    observe(): void {}
+    unobserve(): void {}
+    disconnect(): void {}
+  } as unknown as typeof ResizeObserver;
+}
+
 // jsdom does not implement matchMedia; default to "no preference". Tests that
 // care about prefers-color-scheme override window.matchMedia themselves.
 if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
