@@ -1,13 +1,19 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from '@tanstack/react-router';
 import { useEffect } from 'react';
-import type { SessionSummary } from '@deckhand/contracts';
+import type { SessionStatus, SessionSummary } from '@deckhand/contracts';
 import { EmptyState } from '@/components/empty-state';
 import { Skeleton } from '@/components/ui/skeleton';
 import { cn } from '@/lib/utils';
 import { useIsLive, useRealtimeEvent, useRealtimeStatus } from '@/lib/realtime/realtime-context';
 import { ATTACHABLE, SessionTile } from './session-tile';
 import { SESSIONS_QUERY_KEY, useSessions } from './use-sessions';
+
+// Terminal states (the Agent is no longer tracking the session): once a session
+// is terminated/exited/failed it drops off the live pane so the operator's view
+// stays the set of CURRENT sessions. Its end-of-life is recorded in the audit log;
+// a Done/history view is a later concern.
+const TERMINAL_STATUSES = new Set<SessionStatus>(['terminated', 'exited', 'failed']);
 
 // Awaiting-first, then newest-first (UX-DR5: a stuck session is unmissable).
 function sortAwaitingFirst(sessions: SessionSummary[]): SessionSummary[] {
@@ -24,7 +30,10 @@ function sortAwaitingFirst(sessions: SessionSummary[]): SessionSummary[] {
  * last-known state while the stream is down.
  */
 export function SessionsView(): React.JSX.Element {
-  const { sessions, loading } = useSessions();
+  const { sessions: allSessions, loading } = useSessions();
+  // Live pane shows only current sessions; a terminate/exit drops the tile (AC4 —
+  // "get rid of it"), driven by the same `session.status.changed` invalidation.
+  const sessions = allSessions.filter((s) => !TERMINAL_STATUSES.has(s.status));
   const qc = useQueryClient();
   const navigate = useNavigate();
   const isLive = useIsLive();

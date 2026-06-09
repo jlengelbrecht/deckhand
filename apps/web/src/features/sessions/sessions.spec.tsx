@@ -167,6 +167,29 @@ describe('SessionsView (UX-DR5/DR20)', () => {
     expect(pills[0]?.textContent).toBe('Awaiting you'); // blocked floats above the newer running tile
   });
 
+  it('drops terminated/exited/failed sessions from the live pane (terminate "gets rid of it")', async () => {
+    vi.mocked(api.getSessions).mockResolvedValue([
+      baseSession({ id: 'ses_running', status: 'running' }),
+      baseSession({ id: 'ses_terminated', status: 'terminated' }),
+      baseSession({ id: 'ses_exited', status: 'exited' }),
+      baseSession({ id: 'ses_failed', status: 'failed' }),
+    ]);
+    await renderWithRouter(<SessionsView />);
+
+    expect(await screen.findByText('Running')).toBeInTheDocument();
+    expect(screen.queryByText('Terminated')).not.toBeInTheDocument();
+    expect(screen.queryByText('Complete')).not.toBeInTheDocument(); // exited pill label
+    expect(screen.queryByText('Failed')).not.toBeInTheDocument();
+  });
+
+  it('shows the empty state when every session is terminal', async () => {
+    vi.mocked(api.getSessions).mockResolvedValue([
+      baseSession({ id: 'ses_t', status: 'terminated' }),
+    ]);
+    await renderWithRouter(<SessionsView />);
+    expect(await screen.findByText('No sessions running.')).toBeInTheDocument();
+  });
+
   it('AC2: a session.status.changed event invalidates the list (refetch, no polling)', async () => {
     vi.mocked(api.getSessions).mockResolvedValue([baseSession({ status: 'running' })]);
     const sockets: FakeSocket[] = [];
