@@ -155,6 +155,10 @@ model Host {
   reachability String    @default("unknown")
   agentId      String?   @map("agent_id")
   lastSeenAt   DateTime? @map("last_seen_at")
+  // Remote-desktop capability (FR-8; Story 2.6), mirrored from the Agent's
+  // reportHealth declaration. NULL = not configured (terminal-only fallback);
+  // 'vnc' | 'rdp' when the host advertises it. Only VNC is rendered in v1.
+  remoteDesktopType String? @map("remote_desktop_type")
   createdAt    DateTime  @default(now()) @map("created_at")
   updatedAt    DateTime  @updatedAt @map("updated_at")
 

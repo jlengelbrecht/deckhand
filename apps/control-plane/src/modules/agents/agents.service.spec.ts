@@ -60,6 +60,7 @@ function fakeHosts(
       reachability,
       agentId,
       lastSeenAt,
+      remoteDesktopType: null,
       createdAt: lastSeenAt,
       updatedAt: lastSeenAt,
     }) as unknown as HostSummary;
@@ -71,8 +72,10 @@ function fakeHosts(
       }
       return Promise.resolve(summary(hostId, 'unknown', null));
     },
-    markReachable: (hostId: string, agentId: string) => {
-      calls.push(`markReachable:${hostId}`);
+    // The capability arg is echoed into `calls` so a test can assert it is
+    // threaded from the Agent's reportHealth declaration (Story 2.6).
+    markReachable: (hostId: string, agentId: string, remoteDesktopType: string | null = null) => {
+      calls.push(`markReachable:${hostId}:${remoteDesktopType}`);
       return Promise.resolve(summary(hostId, 'reachable', agentId));
     },
     // Returns null when `opts.unreachableNoOp` — emulating the CAS no-op where a
@@ -81,8 +84,8 @@ function fakeHosts(
       calls.push(`markUnreachable:${hostId}:${agentId}`);
       return Promise.resolve(opts.unreachableNoOp ? null : summary(hostId, 'unreachable', null));
     },
-    recordHealthTick: (hostId: string) => {
-      calls.push(`recordHealthTick:${hostId}`);
+    recordHealthTick: (hostId: string, remoteDesktopType: string | null = null) => {
+      calls.push(`recordHealthTick:${hostId}:${remoteDesktopType}`);
       return Promise.resolve();
     },
   } as unknown as HostsService;
@@ -103,7 +106,7 @@ describe('AgentsService (Story 2.1)', () => {
     const { agentId } = await svc.register(PRINCIPAL, { hostId: HOST, agentVersion: '0.0.0' });
 
     expect(id.agent.is(agentId)).toBe(true);
-    expect(hosts.calls).toContain(`markReachable:${HOST}`);
+    expect(hosts.calls).toContain(`markReachable:${HOST}:null`);
     const registered = events.find((e) => e.action === 'agent.registered');
     expect(registered).toMatchObject({ actor: OP, target: HOST });
     expect(registered?.metadata).toMatchObject({ agentId, agentVersion: '0.0.0' });
@@ -125,7 +128,7 @@ describe('AgentsService (Story 2.1)', () => {
       svc.register(PRINCIPAL, { hostId: HOST, agentVersion: '0.0.0' }),
     ).rejects.toBeInstanceOf(UnauthorizedException);
 
-    expect(hosts.calls).not.toContain(`markReachable:${HOST}`);
+    expect(hosts.calls).not.toContain(`markReachable:${HOST}:null`);
     expect(events).toEqual([
       {
         actor: OP,
@@ -194,8 +197,30 @@ describe('AgentsService (Story 2.1)', () => {
 
     await svc.recordHealth(HOST);
 
-    expect(hosts.calls).toEqual([`recordHealthTick:${HOST}`]);
+    expect(hosts.calls).toEqual([`recordHealthTick:${HOST}:null`]);
     expect(sent).toEqual([]);
+  });
+
+  it('threads the Agent-declared remote-desktop capability into markReachable (Story 2.6)', async () => {
+    const hosts = fakeHosts(new Set([HOST]));
+    const { service: audit } = fakeAudit();
+    const { service: realtime } = fakeRealtime();
+    const svc = new AgentsService(hosts.service, audit, realtime);
+
+    await svc.register(PRINCIPAL, { hostId: HOST, agentVersion: '0.0.0', remoteDesktopType: 'vnc' });
+
+    expect(hosts.calls).toContain(`markReachable:${HOST}:vnc`);
+  });
+
+  it('threads the re-declared remote-desktop capability into each health tick (Story 2.6)', async () => {
+    const hosts = fakeHosts(new Set([HOST]));
+    const { service: audit } = fakeAudit();
+    const { service: realtime } = fakeRealtime();
+    const svc = new AgentsService(hosts.service, audit, realtime);
+
+    await svc.recordHealth(HOST, 'vnc');
+
+    expect(hosts.calls).toEqual([`recordHealthTick:${HOST}:vnc`]);
   });
 
   it('has NO arbitrary-command path — the CP reaches the VM only via typed tools, never child_process (AC5)', () => {
@@ -221,10 +246,20 @@ describe('AgentsService (Story 2.1)', () => {
       '../co-pilot/approvals.service.ts',
       '../co-pilot/approval-await.coordinator.ts',
       '../co-pilot/co-pilot.controller.ts',
+      // Story 2.6: the remote-desktop relay pumps opaque RFB bytes between two
+      // authenticated peers — it must spawn no process, run no command, and open
+      // no VNC socket (the AGENT proxies the VNC server, never the CP). The module
+      // file is pure DI wiring, but scan it too so no future import slips the edge.
+      '../remote-desktop/desktop-relay.service.ts',
+      '../remote-desktop/browser-desktop.gateway.ts',
+      '../remote-desktop/agent-desktop.gateway.ts',
+      '../remote-desktop/remote-desktop.module.ts',
     ];
     for (const file of files) {
       const source = readFileSync(join(here, file), 'utf8');
-      expect(source).not.toMatch(/child_process|node:child_process|execSync|spawnSync|\bexec\(/);
+      expect(source).not.toMatch(
+        /child_process|node:child_process|execSync|spawnSync|\bexec\(|node-pty|node:net\b|require\(['"]net['"]\)/,
+      );
     }
   });
 });

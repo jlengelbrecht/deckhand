@@ -1,0 +1,184 @@
+import 'reflect-metadata';
+import { describe, expect, it, vi } from 'vitest';
+import type { WebSocket } from 'ws';
+import {
+  DesktopRelayService,
+  WS_CLOSE_CONFLICT,
+  WS_CLOSE_FORBIDDEN,
+} from './desktop-relay.service.js';
+
+/** A fake `ws` socket whose events the test drives; records sends + close + ping. */
+function fakeWs() {
+  const handlers: Record<string, ((...a: unknown[]) => void)[]> = {};
+  const sent: Array<{ data: unknown; binary: boolean }> = [];
+  const ws = {
+    readyState: 1, // OPEN
+    on(event: string, cb: (...a: unknown[]) => void) {
+      (handlers[event] ??= []).push(cb);
+      return ws;
+    },
+    send(data: unknown, opts?: { binary?: boolean }) {
+      sent.push({ data, binary: Boolean(opts?.binary) });
+    },
+    ping: vi.fn(),
+    close: vi.fn(),
+  } as unknown as WebSocket & { ping: ReturnType<typeof vi.fn> };
+  return {
+    ws,
+    sent,
+    ping: ws.ping,
+    emit: (event: string, ...args: unknown[]) => handlers[event]?.forEach((cb) => cb(...args)),
+  };
+}
+
+const OP = 'op_1';
+
+describe('DesktopRelayService (Story 2.6)', () => {
+  it('flushes the agent early frames (RFB ProtocolVersion sent during gateway auth) on pair', () => {
+    // The RFB server speaks first, so the agent's dial-back carries the
+    // ProtocolVersion the instant its TCP connect opens — BEFORE the gateway
+    // finishes async auth + wires the relay listener. The gateway captures it and
+    // hands it to registerAgent; it must reach the browser in order once paired,
+    // or noVNC never sees the handshake and the canvas stays blank.
+    const relay = new DesktopRelayService();
+    const browser = fakeWs();
+    const agent = fakeWs();
+    const protoVersion = Buffer.from('RFB 003.008\n');
+
+    relay.registerAgent('s0', agent.ws, OP, [{ data: protoVersion, isBinary: true }]);
+    relay.registerBrowser('s0', browser.ws, OP);
+
+    expect(browser.sent).toEqual([{ data: protoVersion, binary: true }]);
+  });
+
+  it('pumps RFB bytes both ways once browser + agent are paired (pure binary passthrough)', () => {
+    const relay = new DesktopRelayService();
+    const browser = fakeWs();
+    const agent = fakeWs();
+
+    relay.registerBrowser('s1', browser.ws, OP);
+    relay.registerAgent('s1', agent.ws, OP);
+
+    // Framebuffer updates: agent → browser (binary)
+    agent.emit('message', Buffer.from('framebuffer'), true);
+    expect(browser.sent).toEqual([{ data: Buffer.from('framebuffer'), binary: true }]);
+
+    // Pointer/key events: browser → agent (binary)
+    browser.emit('message', Buffer.from('pointer'), true);
+    expect(agent.sent).toEqual([{ data: Buffer.from('pointer'), binary: true }]);
+  });
+
+  it('pairs regardless of arrival order (agent first, then browser)', () => {
+    const relay = new DesktopRelayService();
+    const agent = fakeWs();
+    const browser = fakeWs();
+
+    relay.registerAgent('s2', agent.ws, OP);
+    relay.registerBrowser('s2', browser.ws, OP);
+
+    agent.emit('message', Buffer.from('x'), true);
+    expect(browser.sent).toHaveLength(1);
+  });
+
+  it('buffers pre-pairing frames and flushes them on pair (handshake not lost)', () => {
+    const relay = new DesktopRelayService();
+    const agent = fakeWs();
+    const browser = fakeWs();
+
+    relay.registerAgent('s6', agent.ws, OP);
+    agent.emit('message', Buffer.from('RFB 003.008\n'), true);
+    expect(browser.sent).toHaveLength(0); // nothing forwarded yet — buffered
+
+    relay.registerBrowser('s6', browser.ws, OP);
+    expect(browser.sent).toEqual([{ data: Buffer.from('RFB 003.008\n'), binary: true }]);
+  });
+
+  it('tears down both sides and forgets the stream when one side closes', () => {
+    const relay = new DesktopRelayService();
+    const browser = fakeWs();
+    const agent = fakeWs();
+    relay.registerBrowser('s3', browser.ws, OP);
+    relay.registerAgent('s3', agent.ws, OP);
+    expect(relay.has('s3')).toBe(true);
+
+    browser.emit('close');
+
+    expect(agent.ws.close).toHaveBeenCalled();
+    expect(relay.has('s3')).toBe(false);
+  });
+
+  it('cleans up a pending stream when its only side closes before pairing', () => {
+    const relay = new DesktopRelayService();
+    const browser = fakeWs();
+    relay.registerBrowser('s7', browser.ws, OP);
+    expect(relay.has('s7')).toBe(true);
+
+    browser.emit('close'); // operator gives up before the agent dials back
+
+    expect(relay.has('s7')).toBe(false);
+  });
+
+  it('rejects a dial-back whose operator does not own the stream (strict binding, 4403)', () => {
+    const relay = new DesktopRelayService();
+    const browser = fakeWs();
+    const agent = fakeWs();
+
+    relay.registerBrowser('s8', browser.ws, 'op_owner');
+    relay.registerAgent('s8', agent.ws, 'op_attacker');
+
+    expect(agent.ws.close).toHaveBeenCalledWith(WS_CLOSE_FORBIDDEN, expect.any(String));
+    expect(browser.ws.close).toHaveBeenCalledWith(WS_CLOSE_FORBIDDEN, expect.any(String));
+    expect(relay.has('s8')).toBe(false);
+  });
+
+  it('rejects a second browser for the same stream (keeps the live one)', () => {
+    const relay = new DesktopRelayService();
+    const first = fakeWs();
+    const second = fakeWs();
+    relay.registerBrowser('s4', first.ws, OP);
+    relay.registerBrowser('s4', second.ws, OP);
+
+    expect(second.ws.close).toHaveBeenCalledWith(WS_CLOSE_CONFLICT, expect.any(String));
+    expect(first.ws.close).not.toHaveBeenCalled();
+  });
+
+  it('closes an unpaired side after the pairing timeout', () => {
+    vi.useFakeTimers();
+    try {
+      const relay = new DesktopRelayService(1000);
+      const browser = fakeWs();
+      relay.registerBrowser('s5', browser.ws, OP);
+      expect(relay.has('s5')).toBe(true);
+
+      vi.advanceTimersByTime(1000);
+
+      expect(browser.ws.close).toHaveBeenCalled();
+      expect(relay.has('s5')).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('reaps a half-open paired stream that misses a heartbeat', () => {
+    vi.useFakeTimers();
+    try {
+      const relay = new DesktopRelayService(10_000, 500);
+      const browser = fakeWs();
+      const agent = fakeWs();
+      relay.registerBrowser('s9', browser.ws, OP);
+      relay.registerAgent('s9', agent.ws, OP);
+
+      vi.advanceTimersByTime(500); // tick 1: ping both, mark not-alive
+      expect(browser.ping).toHaveBeenCalled();
+      expect(agent.ping).toHaveBeenCalled();
+      expect(relay.has('s9')).toBe(true);
+
+      vi.advanceTimersByTime(500); // tick 2: no pong came back → reap
+      expect(relay.has('s9')).toBe(false);
+      expect(browser.ws.close).toHaveBeenCalled();
+      expect(agent.ws.close).toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

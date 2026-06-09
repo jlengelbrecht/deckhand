@@ -3,7 +3,7 @@ import { type OnGatewayConnection, WebSocketGateway } from '@nestjs/websockets';
 import type { IncomingMessage } from 'node:http';
 import type { WebSocket } from 'ws';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
-import { mcpReportHealth } from '@deckhand/contracts';
+import { mcpReportHealth, type RemoteDesktopType } from '@deckhand/contracts';
 import { extractBearer } from '../../common/principal.js';
 import { withTimeout } from '../../common/with-timeout.js';
 import { ApiTokenService } from '../auth/api-token.service.js';
@@ -148,7 +148,7 @@ export class AgentGateway implements OnGatewayConnection {
     // Stage 1 — bring up the MCP session and read the registration handshake. A
     // failure here is a transport/handshake problem that was NOT audited yet, so
     // we record one `agent.rejected` and close.
-    let health: { hostId: string; agentVersion: string };
+    let health: { hostId: string; agentVersion: string; remoteDesktopType: RemoteDesktopType | null };
     try {
       await client.connect(new WsTunnelTransport(socket));
       health = await this.reportHealth(client);
@@ -165,6 +165,7 @@ export class AgentGateway implements OnGatewayConnection {
       const { agentId } = await this.agents.register(principal, {
         hostId: health.hostId,
         agentVersion: health.agentVersion,
+        remoteDesktopType: health.remoteDesktopType,
       });
       registered = { hostId: health.hostId, agentId };
       // Publish the live MCP client so SessionsService can command this host's
@@ -189,9 +190,11 @@ export class AgentGateway implements OnGatewayConnection {
       if (inFlight) return;
       inFlight = true;
       void this.reportHealth(client)
-        .then(() => {
+        .then((fresh) => {
           missed = 0;
-          return this.agents.recordHealth(health.hostId);
+          // Refresh capability on the same cadence — a host that gains/loses its
+          // VNC server tracks within one poll interval (Story 2.6).
+          return this.agents.recordHealth(health.hostId, fresh.remoteDesktopType);
         })
         // Reconcile on the same cadence so a naturally-exited session (Agent stayed
         // connected) is detected within one poll interval. `reconcileHost` swallows
@@ -214,12 +217,21 @@ export class AgentGateway implements OnGatewayConnection {
    * call is bounded by {@link HEALTH_TIMEOUT_MS} so a silent Agent can never hold
    * the registration await (or a poll tick) open indefinitely.
    */
-  private async reportHealth(client: Client): Promise<{ hostId: string; agentVersion: string }> {
+  private async reportHealth(
+    client: Client,
+  ): Promise<{ hostId: string; agentVersion: string; remoteDesktopType: RemoteDesktopType | null }> {
     const result = await withTimeout(
       client.callTool({ name: mcpReportHealth.name, arguments: {} }),
       HEALTH_TIMEOUT_MS,
       'reportHealth timed out',
     );
-    return mcpReportHealth.result.parse(result.structuredContent);
+    const health = mcpReportHealth.result.parse(result.structuredContent);
+    // Flatten the Agent's `{ remoteDesktop: { type } | null }` capability to the
+    // host-row column shape (Story 2.6); absent (pre-2.6 agent) ⇒ null.
+    return {
+      hostId: health.hostId,
+      agentVersion: health.agentVersion,
+      remoteDesktopType: health.remoteDesktop?.type ?? null,
+    };
   }
 }

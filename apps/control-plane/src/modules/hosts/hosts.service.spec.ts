@@ -14,6 +14,7 @@ interface HostRow {
   reachability: string;
   agentId: string | null;
   lastSeenAt: Date | null;
+  remoteDesktopType: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -47,6 +48,7 @@ function fakePrisma(joins: JoinRow[] = []): { service: PrismaService; hosts: Hos
         reachability: 'unknown',
         agentId: null,
         lastSeenAt: null,
+        remoteDesktopType: null,
         createdAt: now,
         updatedAt: now,
         ...data,
@@ -72,7 +74,7 @@ function fakePrisma(joins: JoinRow[] = []): { service: PrismaService; hosts: Hos
       data,
     }: {
       where: { id: string };
-      data: Partial<Pick<HostRow, 'reachability' | 'agentId' | 'lastSeenAt'>>;
+      data: Partial<Pick<HostRow, 'reachability' | 'agentId' | 'lastSeenAt' | 'remoteDesktopType'>>;
     }) => {
       const row = hosts.find((h) => h.id === where.id);
       if (!row) return Promise.reject(new Error('record not found'));
@@ -171,6 +173,7 @@ describe('HostsService (Story 1.6)', () => {
       reachability: 'unknown',
       agentId: null,
       lastSeenAt: null,
+      remoteDesktopType: null,
       createdAt: new Date(),
       updatedAt: new Date(),
     });
@@ -201,6 +204,36 @@ describe('HostsService (Story 1.6)', () => {
     expect(updated.reachability).toBe('reachable');
     expect(updated.agentId).toBe(agentId);
     expect(updated.lastSeenAt).not.toBeNull();
+    expect(updated.remoteDesktopType).toBeNull();
+  });
+
+  it('markReachable persists the advertised remote-desktop capability (Story 2.6)', async () => {
+    const { service: prisma } = fakePrisma();
+    const { service: audit } = fakeAudit();
+    const svc = new HostsService(prisma, audit);
+    const h = await svc.create(OP, { name: 'dev-vm-1', address: '10.0.0.5' });
+
+    const updated = await svc.markReachable(h.id, 'agt_01JABCDEFGHJKMNPQRSTVWXYZ0', 'vnc');
+
+    expect(updated.remoteDesktopType).toBe('vnc');
+    const fetched = await svc.get(OP, h.id);
+    expect(fetched.remoteDesktopType).toBe('vnc');
+  });
+
+  it('recordHealthTick refreshes the remote-desktop capability as the agent re-declares it (Story 2.6)', async () => {
+    const { service: prisma } = fakePrisma();
+    const { service: audit } = fakeAudit();
+    const svc = new HostsService(prisma, audit);
+    const h = await svc.create(OP, { name: 'dev-vm-1', address: '10.0.0.5' });
+    await svc.markReachable(h.id, 'agt_01JABCDEFGHJKMNPQRSTVWXYZ0', 'vnc');
+
+    // The host's VNC server is later turned off; the next tick clears capability.
+    await svc.recordHealthTick(h.id, null);
+    expect((await svc.get(OP, h.id)).remoteDesktopType).toBeNull();
+
+    // …and a later tick re-advertises it.
+    await svc.recordHealthTick(h.id, 'vnc');
+    expect((await svc.get(OP, h.id)).remoteDesktopType).toBe('vnc');
   });
 
   it('markUnreachable clears the agent id but preserves lastSeenAt (Story 2.1)', async () => {

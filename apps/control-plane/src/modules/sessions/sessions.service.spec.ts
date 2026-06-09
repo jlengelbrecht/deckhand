@@ -132,6 +132,7 @@ const hostSummary = (reachability: HostSummary['reachability']): HostSummary => 
   reachability,
   agentId: reachability === 'reachable' ? 'agt_1' : null,
   lastSeenAt: null,
+  remoteDesktopType: null,
   createdAt: '2026-06-07T12:00:00.000Z',
   updatedAt: '2026-06-07T12:00:00.000Z',
 });

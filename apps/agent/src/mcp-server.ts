@@ -3,15 +3,18 @@ import {
   type HostReachability,
   mcpAwaitApproval,
   mcpListSessions,
+  mcpOpenDesktopStream,
   mcpOpenTerminalStream,
   mcpReportHealth,
   mcpResolveApproval,
   mcpRunGate,
   mcpSpawnSession,
   mcpTerminateSession,
+  type RemoteDesktopType,
 } from '@deckhand/contracts';
 import { z } from 'zod';
 import { openTerminalStream, type TerminalTransportDeps } from './pty.js';
+import { openDesktopStream, type DesktopTransportDeps } from './desktop.js';
 import type { ApprovalServer } from './hooks/approval-server.js';
 import { defaultSessionSpawner, type SessionSpawner } from './session-spawner.js';
 
@@ -29,6 +32,10 @@ export interface AgentMcpOptions {
   spawner?: SessionSpawner;
   /** Terminal dial-back transport (FR-7; Story 2.4). Absent → openTerminalStream errors. */
   terminal?: TerminalTransportDeps;
+  /** Desktop dial-back transport (FR-8; Story 2.6). Absent → openDesktopStream errors. */
+  desktop?: DesktopTransportDeps;
+  /** Remote-desktop capability declared in reportHealth (FR-8; Story 2.6). Absent ⇒ none. */
+  remoteDesktopType?: RemoteDesktopType | null;
   /** Hook-gate approval server (FR-13 / AR-17; Story 2.5). Absent → await/resolveApproval error. */
   approvals?: ApprovalServer;
 }
@@ -39,7 +46,12 @@ export interface AgentMcpOptions {
  * always reports itself `reachable`; the Control Plane is the authority that
  * records reachability in the registry.
  */
-export function buildHealthReport(hostId: string, agentVersion: string, uptimeSec: number): ReportHealthResult {
+export function buildHealthReport(
+  hostId: string,
+  agentVersion: string,
+  uptimeSec: number,
+  remoteDesktopType?: RemoteDesktopType | null,
+): ReportHealthResult {
   const reachability: HostReachability = 'reachable';
   // Validate + brand at the boundary — a contract violation (e.g. a non-host_ id)
   // fails loudly here, not on the wire.
@@ -48,6 +60,9 @@ export function buildHealthReport(hostId: string, agentVersion: string, uptimeSe
     agentVersion,
     reachability,
     uptimeSec: Math.max(0, Math.floor(uptimeSec)),
+    // Declare the host's remote-desktop capability so the CP can mirror it onto
+    // the host row (Story 2.6). `null` when this VM has no VNC server configured.
+    remoteDesktop: remoteDesktopType ? { type: remoteDesktopType } : null,
   });
 }
 
@@ -139,6 +154,40 @@ export function runOpenTerminalStream(
 }
 
 /**
+ * Run the `openDesktopStream` tool (FR-8, AR-12; LIVE in Story 2.6). Dials the
+ * outbound desktop socket via {@link openDesktopStream} and returns `{ streamId }`
+ * as `structuredContent`. A missing desktop transport (the host has no remote
+ * desktop configured) surfaces as a typed `isError` so the Control Plane maps it
+ * cleanly — though its browser gateway already refuses an attach to a
+ * non-capable host (AC3). Pure over the injected transport deps; no spawner.
+ */
+export function runOpenDesktopStream(
+  desktop: DesktopTransportDeps | undefined,
+  args: z.infer<typeof mcpOpenDesktopStream.args>,
+) {
+  if (!desktop) {
+    return {
+      isError: true as const,
+      content: [
+        { type: 'text' as const, text: 'openDesktopStream failed: remote desktop not configured' },
+      ],
+    };
+  }
+  try {
+    const result = openDesktopStream(args.sessionId, desktop);
+    return {
+      content: [{ type: 'text' as const, text: JSON.stringify(result) }],
+      structuredContent: result,
+    };
+  } catch (err) {
+    return {
+      isError: true as const,
+      content: [{ type: 'text' as const, text: `openDesktopStream failed: ${(err as Error).message}` }],
+    };
+  }
+}
+
+/**
  * Run the `awaitApproval` long-poll (FR-13 / AR-17; LIVE in Story 2.5). Returns
  * the next pending hook-gate (or `{ approval: null }` after `timeoutMs`) so the
  * Control Plane can surface it to the operator. A missing approval server
@@ -214,6 +263,8 @@ export function buildAgentMcpServer(opts: AgentMcpOptions): McpServer {
   const uptime = opts.uptimeSec ?? (() => process.uptime());
   const spawner = opts.spawner ?? defaultSessionSpawner();
   const terminal = opts.terminal;
+  const desktop = opts.desktop;
+  const remoteDesktopType = opts.remoteDesktopType ?? null;
   const approvals = opts.approvals;
 
   const server = new McpServer({ name: 'deckhand-agent', version: agentVersion });
@@ -226,7 +277,7 @@ export function buildAgentMcpServer(opts: AgentMcpOptions): McpServer {
       outputSchema: mcpReportHealth.result.shape,
     },
     () => {
-      const report = buildHealthReport(opts.hostId, agentVersion, uptime());
+      const report = buildHealthReport(opts.hostId, agentVersion, uptime(), remoteDesktopType);
       return {
         content: [{ type: 'text', text: JSON.stringify(report) }],
         structuredContent: report,
@@ -290,6 +341,20 @@ export function buildAgentMcpServer(opts: AgentMcpOptions): McpServer {
       outputSchema: mcpOpenTerminalStream.result.shape,
     },
     (args) => runOpenTerminalStream(spawner, terminal, args),
+  );
+
+  // openDesktopStream is LIVE in 2.6: the Control Plane signals it for a session
+  // on a remote-desktop-capable host; the Agent connects to its local VNC server
+  // and dials the outbound desktop socket back to the CP relay. RFB bytes ride
+  // that raw socket (pure binary passthrough), NOT this MCP channel.
+  server.registerTool(
+    mcpOpenDesktopStream.name,
+    {
+      description: mcpOpenDesktopStream.description,
+      inputSchema: mcpOpenDesktopStream.args.shape,
+      outputSchema: mcpOpenDesktopStream.result.shape,
+    },
+    (args) => runOpenDesktopStream(desktop, args),
   );
 
   // awaitApproval + resolveApproval are LIVE in 2.5: the Control Plane long-polls

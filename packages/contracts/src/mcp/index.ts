@@ -12,6 +12,7 @@ import {
   APPROVAL_TOOL_NAME_MAX,
   APPROVAL_TOOL_SUMMARY_MAX,
   hostReachabilitySchema,
+  remoteDesktopTypeSchema,
   sessionModeSchema,
 } from '../api/index.js';
 
@@ -22,6 +23,7 @@ export const MCP_TOOLS = [
   'listSessions',
   'runGate',
   'openTerminalStream',
+  'openDesktopStream',
   'awaitApproval',
   'resolveApproval',
 ] as const;
@@ -45,6 +47,11 @@ export interface McpTool<
  * AC3) and its version, and reports liveness. Periodic re-calls bump the host's
  * `lastSeenAt` in the registry. Args carry an optional client timestamp only —
  * the Agent never trusts the Control Plane for capability here.
+ *
+ * The reply also DECLARES the host's remote-desktop capability (FR-8; Story 2.6):
+ * the Agent is the source of truth (it reads its own VNC/RDP env config), so it
+ * advertises `{ remoteDesktop: { type } }` here and the Control Plane mirrors it
+ * onto the host row. `null` ⇒ no remote desktop on this host (terminal-only).
  */
 export const mcpReportHealth = {
   name: 'reportHealth',
@@ -55,6 +62,9 @@ export const mcpReportHealth = {
     agentVersion: z.string(),
     reachability: hostReachabilitySchema,
     uptimeSec: z.number().nonnegative(),
+    // Remote-desktop capability advertised by the Agent (Story 2.6). Optional for
+    // backward compatibility with pre-2.6 agents (treated as `null`/absent).
+    remoteDesktop: z.object({ type: remoteDesktopTypeSchema }).nullable().optional(),
   }),
 } satisfies McpTool;
 
@@ -138,6 +148,26 @@ export const mcpOpenTerminalStream = {
 } satisfies McpTool;
 
 /**
+ * Open a remote-desktop (noVNC) stream for the desktop pane (FR-8, AR-12; LIVE in
+ * Story 2.6). The exact analogue of {@link mcpOpenTerminalStream}, but the bytes
+ * are a raw RFB (VNC) stream rather than PTY output. The Control Plane (MCP
+ * client) calls it for an OWNED, attachable session on a remote-desktop-capable
+ * host; the Agent opens a TCP socket to its LOCAL VNC server, mints an opaque
+ * `streamId`, and DIALS A SECOND OUTBOUND raw WebSocket back to the Control
+ * Plane's desktop-ingest path carrying that `streamId` (the VM still opens no
+ * inbound port — AC2). The Control Plane's `modules/remote-desktop` relay pairs
+ * the operator's browser socket with the Agent's dial-back by `streamId` and
+ * pumps opaque RFB bytes both ways — pure binary passthrough, no control frames
+ * (RFB is self-framing). The byte stream never rides this MCP channel.
+ */
+export const mcpOpenDesktopStream = {
+  name: 'openDesktopStream',
+  description: 'Open a bidirectional noVNC stream for the remote-desktop pane.',
+  args: z.object({ sessionId: sessionIdSchema }),
+  result: z.object({ streamId: z.string() }),
+} satisfies McpTool;
+
+/**
  * A hook-gate approval pending on the Agent (FR-13 / AR-17; Story 2.5). The
  * session's Coding-Agent fired a `PreToolUse` hook for a gated tool call; the
  * bundled hook-bridge is blocked on the Agent's Unix socket awaiting a decision.
@@ -198,6 +228,7 @@ export const MCP_TOOL_CONTRACTS = {
   listSessions: mcpListSessions,
   runGate: mcpRunGate,
   openTerminalStream: mcpOpenTerminalStream,
+  openDesktopStream: mcpOpenDesktopStream,
   awaitApproval: mcpAwaitApproval,
   resolveApproval: mcpResolveApproval,
 } as const;

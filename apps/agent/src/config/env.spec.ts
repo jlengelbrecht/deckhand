@@ -37,6 +37,57 @@ describe('agent env loader (FR-4, NFR-2)', () => {
     if (!bad.success) expect(bad.message).toContain('CONTROL_PLANE_TERMINAL_WS_URL');
   });
 
+  it('derives the desktop-ingest URL + defaults VNC target, no capability by default (Story 2.6)', () => {
+    const result = validateEnv(GOOD);
+    expect(result.success).toBe(true);
+    if (!result.success) return;
+    expect(result.env.controlPlaneDesktopWsUrl).toBe(
+      'wss://deckhand.example/api/v1/agents/remote-desktop',
+    );
+    expect(result.env.vncTarget).toBe('127.0.0.1:5900');
+    expect(result.env.remoteDesktopType).toBeUndefined();
+  });
+
+  it('honors an explicit remote-desktop config (Story 2.6)', () => {
+    const ok = validateEnv({
+      ...GOOD,
+      DECKHAND_REMOTE_DESKTOP_TYPE: 'vnc',
+      DECKHAND_VNC_TARGET: '127.0.0.1:5901',
+      CONTROL_PLANE_DESKTOP_WS_URL: 'wss://edge.example/rdesk',
+    });
+    expect(ok.success).toBe(true);
+    if (!ok.success) return;
+    expect(ok.env.remoteDesktopType).toBe('vnc');
+    expect(ok.env.vncTarget).toBe('127.0.0.1:5901');
+    expect(ok.env.controlPlaneDesktopWsUrl).toBe('wss://edge.example/rdesk');
+  });
+
+  it('rejects an unknown remote-desktop type and a non-ws desktop URL (Story 2.6)', () => {
+    const badType = validateEnv({ ...GOOD, DECKHAND_REMOTE_DESKTOP_TYPE: 'spice' });
+    expect(badType.success).toBe(false);
+    if (!badType.success) expect(badType.message).toContain('DECKHAND_REMOTE_DESKTOP_TYPE');
+
+    const badUrl = validateEnv({ ...GOOD, CONTROL_PLANE_DESKTOP_WS_URL: 'https://nope' });
+    expect(badUrl.success).toBe(false);
+    if (!badUrl.success) expect(badUrl.message).toContain('CONTROL_PLANE_DESKTOP_WS_URL');
+  });
+
+  it('rejects a malformed VNC target so the broker never dials a NaN port (Story 2.6)', () => {
+    // A non-numeric/out-of-range port would make `net.connect` throw at dial time.
+    for (const bad of ['127.0.0.1:', '127.0.0.1:notaport', 'host:70000', '127.0.0.1:0']) {
+      const result = validateEnv({ ...GOOD, DECKHAND_VNC_TARGET: bad });
+      expect(result.success).toBe(false);
+      if (!result.success) expect(result.message).toContain('DECKHAND_VNC_TARGET');
+    }
+  });
+
+  it('accepts a bare host (defaults the VNC port) and an explicit host:port (Story 2.6)', () => {
+    const bare = validateEnv({ ...GOOD, DECKHAND_VNC_TARGET: 'vnc.internal' });
+    expect(bare.success).toBe(true);
+    const explicit = validateEnv({ ...GOOD, DECKHAND_VNC_TARGET: '10.0.0.9:5901' });
+    expect(explicit.success).toBe(true);
+  });
+
   it('defaults the hook-gating runtime dir + socket path + bridge command (Story 2.5)', () => {
     const result = validateEnv(GOOD);
     expect(result.success).toBe(true);

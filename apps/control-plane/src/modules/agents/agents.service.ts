@@ -2,6 +2,7 @@ import { Injectable, Logger, UnauthorizedException } from '@nestjs/common';
 import {
   type AgentId,
   type HostReachabilityChanged,
+  type RemoteDesktopType,
   id,
 } from '@deckhand/contracts';
 import { AuditService } from '../../common/audit.service.js';
@@ -13,6 +14,8 @@ import { RealtimeGateway } from '../realtime/realtime.gateway.js';
 export interface AgentRegistration {
   hostId: string;
   agentVersion: string;
+  /** Remote-desktop capability the Agent advertises (Story 2.6); `null` = none. */
+  remoteDesktopType?: RemoteDesktopType | null;
 }
 
 /** The authenticated token principal behind an Agent connection. */
@@ -60,7 +63,7 @@ export class AgentsService {
     }
 
     const agentId = id.agent.generate();
-    const host = await this.hosts.markReachable(decl.hostId, agentId);
+    const host = await this.hosts.markReachable(decl.hostId, agentId, decl.remoteDesktopType ?? null);
     await this.audit.record({
       actor: principal.operatorId,
       action: 'agent.registered',
@@ -77,9 +80,12 @@ export class AgentsService {
     return { agentId };
   }
 
-  /** Bump the host's last-contact timestamp on a health tick (no event). */
-  async recordHealth(hostId: string): Promise<void> {
-    await this.hosts.recordHealthTick(hostId);
+  /**
+   * Bump the host's last-contact timestamp on a health tick (no event), and
+   * refresh the remote-desktop capability the Agent re-declared (Story 2.6).
+   */
+  async recordHealth(hostId: string, remoteDesktopType: RemoteDesktopType | null = null): Promise<void> {
+    await this.hosts.recordHealthTick(hostId, remoteDesktopType);
   }
 
   /**

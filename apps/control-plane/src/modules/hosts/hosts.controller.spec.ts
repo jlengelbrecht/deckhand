@@ -14,6 +14,7 @@ const host: HostSummary = {
   reachability: 'unknown',
   agentId: null,
   lastSeenAt: null,
+  remoteDesktopType: null,
   createdAt: '2026-06-07T12:00:00Z',
   updatedAt: '2026-06-07T12:00:00Z',
 };

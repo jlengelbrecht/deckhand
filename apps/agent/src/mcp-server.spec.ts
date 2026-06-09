@@ -14,6 +14,7 @@ import {
   buildHealthReport,
   runAwaitApproval,
   runListSessions,
+  runOpenDesktopStream,
   runOpenTerminalStream,
   runResolveApproval,
   runSpawnSession,
@@ -46,7 +47,14 @@ describe('agent MCP server (Story 2.1)', () => {
       agentVersion: AGENT_VERSION,
       reachability: 'reachable',
       uptimeSec: 42, // floored
+      remoteDesktop: null, // no capability advertised by default
     });
+  });
+
+  it('buildHealthReport advertises the remote-desktop capability when configured (Story 2.6)', () => {
+    const report = buildHealthReport(hostId, AGENT_VERSION, 1, 'vnc');
+    expect(() => mcpReportHealth.result.parse(report)).not.toThrow();
+    expect(report.remoteDesktop).toEqual({ type: 'vnc' });
   });
 
   it('clamps a negative/zero uptime to a non-negative integer', () => {
@@ -184,6 +192,33 @@ describe('agent MCP server (Story 2.1)', () => {
       const out = runOpenTerminalStream(spawner, undefined, { sessionId: id.session.generate() });
       expect(out.isError).toBe(true);
       expect(out.content[0]?.text).toMatch(/not configured/);
+    });
+  });
+
+  describe('runOpenDesktopStream (Story 2.6)', () => {
+    function fakeDesktopTransport() {
+      const socket = { on: vi.fn(), send: vi.fn(), close: vi.fn() };
+      const vnc = { on: vi.fn(), write: vi.fn(), destroy: vi.fn() };
+      return {
+        desktopWsUrl: 'wss://cp.example/api/v1/agents/remote-desktop',
+        token: 'dk_token',
+        vncTarget: '127.0.0.1:5900',
+        createSocket: () => socket as never,
+        createVncSocket: () => vnc as never,
+        randomId: () => 'fixed-id',
+      };
+    }
+
+    it('returns { streamId } via the contract (no spawner/session dependency)', () => {
+      const out = runOpenDesktopStream(fakeDesktopTransport(), { sessionId: id.session.generate() });
+      expect('isError' in out).toBe(false);
+      expect(out.structuredContent).toEqual({ streamId: 'rdesk_fixed-id' });
+    });
+
+    it('errors cleanly when no desktop transport is configured (host has no remote desktop)', () => {
+      const out = runOpenDesktopStream(undefined, { sessionId: id.session.generate() });
+      expect(out.isError).toBe(true);
+      expect(out.content[0]?.text).toMatch(/remote desktop not configured/);
     });
   });
 

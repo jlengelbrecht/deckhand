@@ -3,6 +3,7 @@ import type { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import {
   mcpAwaitApproval,
   mcpListSessions,
+  mcpOpenDesktopStream,
   mcpOpenTerminalStream,
   mcpResolveApproval,
   mcpSpawnSession,
@@ -28,6 +29,7 @@ export type SpawnSessionArgs = z.infer<typeof mcpSpawnSession.args>;
 export type SpawnSessionResult = z.infer<typeof mcpSpawnSession.result>;
 export type TerminateSessionResult = z.infer<typeof mcpTerminateSession.result>;
 export type OpenTerminalStreamResult = z.infer<typeof mcpOpenTerminalStream.result>;
+export type OpenDesktopStreamResult = z.infer<typeof mcpOpenDesktopStream.result>;
 export type AwaitApprovalResult = z.infer<typeof mcpAwaitApproval.result>;
 export type ResolveApprovalResult = z.infer<typeof mcpResolveApproval.result>;
 
@@ -198,6 +200,33 @@ export class AgentConnectionRegistry {
       throw new AgentCommandError(detail);
     }
     return mcpOpenTerminalStream.result.parse(result.structuredContent);
+  }
+
+  /**
+   * Signal a host's Agent to open a remote-desktop (noVNC) stream for a session
+   * (FR-8, AR-12; Story 2.6). The exact analogue of {@link openTerminalStream}:
+   * live-client lookup ({@link NoLiveAgentError} when absent), bounded typed
+   * `openDesktopStream` call, contract-validated `{ streamId }`,
+   * {@link AgentCommandError} on an agent-reported failure (e.g. the host has no
+   * VNC server). The RFB byte stream does NOT ride this call — the Agent dials a
+   * separate raw socket back to the desktop-ingest gateway with the `streamId`.
+   */
+  async openDesktopStream(hostId: string, sessionId: string): Promise<OpenDesktopStreamResult> {
+    const conn = this.connections.get(hostId);
+    if (!conn) {
+      throw new NoLiveAgentError(hostId);
+    }
+    const result = (await withTimeout(
+      conn.client.callTool({ name: mcpOpenDesktopStream.name, arguments: { sessionId } }),
+      OPEN_STREAM_TIMEOUT_MS,
+      'openDesktopStream timed out',
+    )) as { isError?: boolean; structuredContent?: unknown; content?: { text?: string }[] };
+
+    if (result.isError) {
+      const detail = result.content?.[0]?.text ?? 'agent reported an error';
+      throw new AgentCommandError(detail);
+    }
+    return mcpOpenDesktopStream.result.parse(result.structuredContent);
   }
 
   /**

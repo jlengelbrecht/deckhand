@@ -13,6 +13,7 @@ import { CoPilotModule } from './modules/co-pilot/co-pilot.module.js';
 import { HostsModule } from './modules/hosts/hosts.module.js';
 import { ProjectsModule } from './modules/projects/projects.module.js';
 import { RealtimeModule } from './modules/realtime/realtime.module.js';
+import { RemoteDesktopModule } from './modules/remote-desktop/remote-desktop.module.js';
 import { SessionsModule } from './modules/sessions/sessions.module.js';
 import { TerminalModule } from './modules/terminal/terminal.module.js';
 
@@ -38,6 +39,7 @@ export class AppModule {
         AgentsModule,
         SessionsModule,
         TerminalModule,
+        RemoteDesktopModule,
         CoPilotModule,
       ],
       controllers: [AppController],

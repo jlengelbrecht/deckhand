@@ -111,6 +111,9 @@ export const API_SCOPES = [
   // from `sessions:write` (lifecycle) so a token can attach a terminal without
   // being able to terminate — least-privilege. The operator session cookie
   // carries full authority (empty scopes); a scoped token must carry this.
+  // REUSED for the remote-desktop pane (FR-8; Story 2.6, AC2 "same auth as the
+  // terminal") — attaching a desktop stream is the same authority as a terminal,
+  // so no new scope is minted.
   'sessions:attach',
   // Resolve a hook-gate approval (approve/deny) for an OWNED session (FR-13;
   // Story 2.5). Distinct from `sessions:write` (lifecycle) and `sessions:attach`
@@ -180,6 +183,18 @@ export type IdentityResponse = z.infer<typeof identityResponseSchema>;
 export const hostReachabilitySchema = z.enum(['unknown', 'reachable', 'unreachable']);
 export type HostReachability = z.infer<typeof hostReachabilitySchema>;
 
+/**
+ * A host's remote-desktop capability (FR-8, AR-12; Story 2.6). VNC is the
+ * universal default; RDP is optional per host (config-advertised — only VNC is
+ * rendered in v1, RDP is reserved). The Per-Host Agent is the source of truth: it
+ * declares this in its `reportHealth` reply from its own env config, and the
+ * Control Plane mirrors it onto the host row. `null` (absent) ⇒ no remote desktop
+ * configured — the operator's desktop pane is simply not offered (terminal-only
+ * fallback, AC3).
+ */
+export const remoteDesktopTypeSchema = z.enum(['vnc', 'rdp']);
+export type RemoteDesktopType = z.infer<typeof remoteDesktopTypeSchema>;
+
 /** POST /api/v1/hosts — register a Dev VM. */
 export const hostCreateRequestSchema = z.object({
   name: z.string().trim().min(1).max(100),
@@ -195,6 +210,10 @@ export const hostSummarySchema = z.object({
   reachability: hostReachabilitySchema,
   agentId: agentIdSchema.nullable(),
   lastSeenAt: z.iso.datetime().nullable(),
+  // The host's remote-desktop capability (FR-8; Story 2.6), mirrored from the
+  // Agent's `reportHealth` declaration. `null` ⇒ not configured: the web hides
+  // the desktop pane and the browser gateway refuses an attach (AC3).
+  remoteDesktopType: remoteDesktopTypeSchema.nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });

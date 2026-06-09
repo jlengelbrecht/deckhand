@@ -5,6 +5,7 @@ import {
   MCP_TOOL_CONTRACTS,
   mcpAwaitApproval,
   mcpListSessions,
+  mcpOpenDesktopStream,
   mcpReportHealth,
   mcpResolveApproval,
   mcpSpawnSession,
@@ -19,6 +20,7 @@ describe('MCP tool contracts (Story 2.1)', () => {
     expect(MCP_TOOLS).toContain('listSessions');
     expect(MCP_TOOLS).toContain('runGate');
     expect(MCP_TOOLS).toContain('openTerminalStream');
+    expect(MCP_TOOLS).toContain('openDesktopStream');
     expect(MCP_TOOLS).toContain('awaitApproval');
     expect(MCP_TOOLS).toContain('resolveApproval');
     // Every listed tool has a contract, and no contract escapes the list (AC5:
@@ -152,6 +154,38 @@ describe('MCP tool contracts (Story 2.1)', () => {
     it('rejects a non-ses_ id in the set', () => {
       expect(
         mcpListSessions.result.safeParse({ sessionIds: [id.host.generate()] }).success,
+      ).toBe(false);
+    });
+  });
+
+  describe('openDesktopStream — remote-desktop relay signal (Story 2.6)', () => {
+    it('takes a ses_ id and returns an opaque streamId', () => {
+      expect(mcpOpenDesktopStream.args.parse({ sessionId: id.session.generate() })).toBeTruthy();
+      expect(mcpOpenDesktopStream.args.safeParse({ sessionId: id.host.generate() }).success).toBe(false);
+      expect(mcpOpenDesktopStream.result.parse({ streamId: 'rdesk_abc' }).streamId).toBe('rdesk_abc');
+    });
+  });
+
+  describe('reportHealth — remote-desktop capability declaration (Story 2.6)', () => {
+    const base = {
+      hostId: id.host.generate(),
+      agentVersion: '0.0.0',
+      reachability: 'reachable' as const,
+      uptimeSec: 5,
+    };
+    it('accepts an absent, null, or vnc/rdp remoteDesktop capability', () => {
+      expect(mcpReportHealth.result.parse(base).remoteDesktop).toBeUndefined();
+      expect(mcpReportHealth.result.parse({ ...base, remoteDesktop: null }).remoteDesktop).toBeNull();
+      expect(
+        mcpReportHealth.result.parse({ ...base, remoteDesktop: { type: 'vnc' } }).remoteDesktop,
+      ).toEqual({ type: 'vnc' });
+      expect(
+        mcpReportHealth.result.parse({ ...base, remoteDesktop: { type: 'rdp' } }).remoteDesktop,
+      ).toEqual({ type: 'rdp' });
+    });
+    it('rejects an unknown remoteDesktop type', () => {
+      expect(
+        mcpReportHealth.result.safeParse({ ...base, remoteDesktop: { type: 'spice' } }).success,
       ).toBe(false);
     });
   });

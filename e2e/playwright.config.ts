@@ -86,6 +86,15 @@ export default defineConfig({
       dependencies: ['agent-setup'],
       use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
     },
+    {
+      // Remote-desktop journey (Story 2.6): self-contained — boots its OWN
+      // VNC-advertising agent + a fake VNC server, then verifies the inset noVNC
+      // pane renders beside the terminal and connects over the agent-brokered relay.
+      name: 'remote-desktop',
+      testMatch: /remote-desktop\.spec\.ts/,
+      dependencies: ['auth'],
+      use: { ...devices['Desktop Chrome'], storageState: STORAGE_STATE },
+    },
   ],
   webServer: [
     {

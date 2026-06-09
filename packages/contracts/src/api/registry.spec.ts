@@ -55,7 +55,7 @@ describe('registry DTOs (Story 1.6)', () => {
     expect(() => hostReachabilitySchema.parse('online')).toThrow();
   });
 
-  it('hostSummary allows null agentId/lastSeenAt and has no secret field', () => {
+  it('hostSummary allows null agentId/lastSeenAt/remoteDesktopType and has no secret field', () => {
     const parsed = hostSummarySchema.parse({
       id: 'host_01JABCDEFGHJKMNPQRSTVWXYZ0',
       name: 'dev-vm-1',
@@ -63,11 +63,42 @@ describe('registry DTOs (Story 1.6)', () => {
       reachability: 'unknown',
       agentId: null,
       lastSeenAt: null,
+      remoteDesktopType: null,
       createdAt: '2026-06-07T12:00:00Z',
       updatedAt: '2026-06-07T12:00:00Z',
     });
     expect(parsed.agentId).toBeNull();
     expect(parsed.lastSeenAt).toBeNull();
+    expect(parsed.remoteDesktopType).toBeNull();
+  });
+
+  it('hostSummary carries a remote-desktop capability when configured (Story 2.6)', () => {
+    const parsed = hostSummarySchema.parse({
+      id: 'host_01JABCDEFGHJKMNPQRSTVWXYZ0',
+      name: 'dev-vm-1',
+      address: '10.0.0.5',
+      reachability: 'reachable',
+      agentId: 'agt_01JABCDEFGHJKMNPQRSTVWXYZ0',
+      lastSeenAt: '2026-06-07T12:00:00Z',
+      remoteDesktopType: 'vnc',
+      createdAt: '2026-06-07T12:00:00Z',
+      updatedAt: '2026-06-07T12:00:00Z',
+    });
+    expect(parsed.remoteDesktopType).toBe('vnc');
+    // Closed vocabulary — only vnc|rdp (RDP is config-reserved in v1).
+    expect(
+      hostSummarySchema.safeParse({
+        id: 'host_01JABCDEFGHJKMNPQRSTVWXYZ0',
+        name: 'x',
+        address: 'x',
+        reachability: 'reachable',
+        agentId: null,
+        lastSeenAt: null,
+        remoteDesktopType: 'spice',
+        createdAt: '2026-06-07T12:00:00Z',
+        updatedAt: '2026-06-07T12:00:00Z',
+      }).success,
+    ).toBe(false);
   });
 
   describe('projectCreateRequest', () => {

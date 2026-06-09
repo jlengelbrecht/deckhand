@@ -130,6 +130,17 @@ function connectOnce(
         agentVersion: AGENT_VERSION,
         spawner,
         terminal: { terminalWsUrl: env.controlPlaneTerminalWsUrl, token },
+        // Desktop transport is configured only when this host advertises remote
+        // desktop (Story 2.6); otherwise openDesktopStream stays inert and the
+        // capability is reported as `null` (terminal-only fallback).
+        desktop: env.remoteDesktopType
+          ? {
+              desktopWsUrl: env.controlPlaneDesktopWsUrl,
+              token,
+              vncTarget: env.vncTarget,
+            }
+          : undefined,
+        remoteDesktopType: env.remoteDesktopType ?? null,
         approvals,
       });
       server.connect(new WsTunnelTransport(socket)).then(

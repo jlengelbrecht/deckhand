@@ -65,6 +65,49 @@ const envSchema = z.object({
       { message: 'CONTROL_PLANE_TERMINAL_WS_URL must be a ws:// or wss:// URL' },
     )
     .optional(),
+  // Optional (Story 2.6): the Control Plane desktop-ingest endpoint the Agent
+  // dials back for a remote-desktop (noVNC) stream (FR-8). Defaults to the connect
+  // URL with `/agents/connect` swapped for `/agents/remote-desktop` (same host +
+  // creds). Must be a ws(s) URL — the dial-back is outbound, like the MCP channel.
+  CONTROL_PLANE_DESKTOP_WS_URL: z
+    .string()
+    .refine(
+      (v) => {
+        try {
+          const u = new URL(v);
+          return (u.protocol === 'ws:' || u.protocol === 'wss:') && u.host.length > 0;
+        } catch {
+          return false;
+        }
+      },
+      { message: 'CONTROL_PLANE_DESKTOP_WS_URL must be a ws:// or wss:// URL' },
+    )
+    .optional(),
+  // Optional (Story 2.6): the LOCAL VNC server the Agent proxies for the desktop
+  // pane, `host:port` (or a bare host → default port 5900). Defaults to the
+  // loopback VNC default. The Agent dials this over plain TCP from the VM itself —
+  // it is never exposed and never logged. Validated to a real host:port here so a
+  // malformed value fails fast at boot, not as a `net.connect(NaN)` throw at dial.
+  DECKHAND_VNC_TARGET: z
+    .string()
+    .min(1)
+    .refine(
+      (v) => {
+        const idx = v.lastIndexOf(':');
+        if (idx <= 0) return true; // bare host → the broker applies the default port
+        const host = v.slice(0, idx);
+        const port = Number(v.slice(idx + 1));
+        return host.length > 0 && Number.isInteger(port) && port >= 1 && port <= 65535;
+      },
+      { message: 'DECKHAND_VNC_TARGET must be a host or host:port (port 1-65535)' },
+    )
+    .default('127.0.0.1:5900'),
+  // Optional (Story 2.6): the host's remote-desktop capability the Agent advertises
+  // in its reportHealth reply. Unset ⇒ no remote desktop (terminal-only fallback);
+  // `vnc` is rendered in v1, `rdp` is reserved/config-only.
+  DECKHAND_REMOTE_DESKTOP_TYPE: z
+    .enum(['vnc', 'rdp'], { message: 'DECKHAND_REMOTE_DESKTOP_TYPE must be vnc or rdp' })
+    .optional(),
   // Optional: log verbosity. Defaults to `info`.
   AGENT_LOG_LEVEL: z
     .enum(['debug', 'info', 'warn', 'error'], {
@@ -110,11 +153,31 @@ export function deriveTerminalWsUrl(connectUrl: string): string {
   return u.toString();
 }
 
+/**
+ * Derive the desktop-ingest dial-back URL from the MCP connect URL when not
+ * explicitly configured (Story 2.6): swap a trailing `/agents/connect` for
+ * `/agents/remote-desktop`, else fall back to the canonical
+ * `/api/v1/agents/remote-desktop` on the same host/scheme.
+ */
+export function deriveDesktopWsUrl(connectUrl: string): string {
+  const u = new URL(connectUrl);
+  u.pathname = u.pathname.endsWith('/agents/connect')
+    ? u.pathname.replace(/\/agents\/connect$/, '/agents/remote-desktop')
+    : '/api/v1/agents/remote-desktop';
+  return u.toString();
+}
+
 /** Validated, camelCase Agent configuration. */
 export interface AgentEnv {
   controlPlaneWsUrl: string;
   /** Control Plane terminal-ingest endpoint the Agent dials back (Story 2.4). */
   controlPlaneTerminalWsUrl: string;
+  /** Control Plane desktop-ingest endpoint the Agent dials back (Story 2.6). */
+  controlPlaneDesktopWsUrl: string;
+  /** `host:port` of the LOCAL VNC server the Agent proxies for the desktop pane (Story 2.6). */
+  vncTarget: string;
+  /** Remote-desktop capability the Agent advertises; `undefined` = none (Story 2.6). */
+  remoteDesktopType?: 'vnc' | 'rdp';
   /** The `dk_…` scoped bearer token. SECRET — never log this. */
   agentToken: string;
   hostId: string;
@@ -157,6 +220,11 @@ export function validateEnv(source: Record<string, unknown> = process.env): Vali
         controlPlaneTerminalWsUrl:
           parsed.data.CONTROL_PLANE_TERMINAL_WS_URL ??
           deriveTerminalWsUrl(parsed.data.CONTROL_PLANE_WS_URL),
+        controlPlaneDesktopWsUrl:
+          parsed.data.CONTROL_PLANE_DESKTOP_WS_URL ??
+          deriveDesktopWsUrl(parsed.data.CONTROL_PLANE_WS_URL),
+        vncTarget: parsed.data.DECKHAND_VNC_TARGET,
+        remoteDesktopType: parsed.data.DECKHAND_REMOTE_DESKTOP_TYPE,
         agentToken: parsed.data.DECKHAND_AGENT_TOKEN,
         hostId: parsed.data.DECKHAND_HOST_ID,
         logLevel: parsed.data.AGENT_LOG_LEVEL,

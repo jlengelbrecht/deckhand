@@ -394,6 +394,7 @@ export interface components {
             name: string;
             /** @enum {string} */
             reachability: "unknown" | "reachable" | "unreachable";
+            remoteDesktopType: ("vnc" | "rdp") | null;
             /** Format: date-time */
             updatedAt: string;
         };
