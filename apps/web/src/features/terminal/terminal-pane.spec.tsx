@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { TerminalPane, type TerminalHandle } from './terminal-pane.js';
 import type { TerminalSocketLike } from './terminal-socket.js';
@@ -34,6 +34,7 @@ function fakeSocket() {
 function fakeTerminal() {
   const writes: Uint8Array[] = [];
   let inputCb: ((d: string) => void) | undefined;
+  const setForeground = vi.fn();
   const handle: TerminalHandle = {
     write: (data) => void writes.push(data),
     onInput: (cb) => {
@@ -41,9 +42,10 @@ function fakeTerminal() {
     },
     focus: vi.fn(),
     fit: () => ({ cols: 80, rows: 24 }),
+    setForeground,
     dispose: vi.fn(),
   };
-  return { handle, writes, type: (d: string) => inputCb?.(d) };
+  return { handle, writes, setForeground, type: (d: string) => inputCb?.(d) };
 }
 
 function setup() {
@@ -115,6 +117,20 @@ describe('TerminalPane (Story 2.4)', () => {
     const { sock } = setup();
     act(() => sock.close(4404));
     expect(screen.getByText(/terminal unavailable/i)).toBeInTheDocument();
+  });
+
+  it('applies the theme foreground to the terminal on mount (UX-DR22 contrast)', () => {
+    const { term } = setup();
+    // Captured from the live resolved colour, not a one-time pre-theme value.
+    expect(term.setForeground).toHaveBeenCalled();
+  });
+
+  it('re-applies the foreground when the theme class toggles (no dark-on-dark)', async () => {
+    const { term } = setup();
+    term.setForeground.mockClear();
+    act(() => document.documentElement.classList.add('dark'));
+    await waitFor(() => expect(term.setForeground).toHaveBeenCalled());
+    document.documentElement.classList.remove('dark');
   });
 
   it('Esc blurs the terminal pane', async () => {

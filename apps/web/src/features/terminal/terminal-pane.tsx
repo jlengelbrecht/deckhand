@@ -23,6 +23,8 @@ export interface TerminalHandle {
   onInput(cb: (data: string) => void): void;
   focus(): void;
   fit(): { cols: number; rows: number } | null;
+  /** Update the terminal's text colour (kept in sync with the active theme). */
+  setForeground(color: string): void;
   dispose(): void;
 }
 
@@ -34,6 +36,7 @@ function noopTerminalFactory(): TerminalHandle {
     onInput: () => undefined,
     focus: () => undefined,
     fit: () => null,
+    setForeground: () => undefined,
     dispose: () => undefined,
   };
 }
@@ -64,6 +67,11 @@ export function defaultTerminalFactory(el: HTMLElement): TerminalHandle {
       } catch {
         return null;
       }
+    },
+    // Keep the canvas transparent (the pane's bg shows through) and only swap the
+    // foreground so the glyphs track the active theme.
+    setForeground: (color) => {
+      term.options.theme = { ...term.options.theme, background: 'rgba(0,0,0,0)', foreground: color };
     },
     dispose: () => term.dispose(),
   };
@@ -97,6 +105,21 @@ export function TerminalPane({
 
     endedRef.current = false;
     const term = terminalFactory(el);
+
+    // Keep the terminal's text colour in sync with the active theme. The design
+    // tokens flip on the documentElement `dark` class; capturing the colour once
+    // at construction races the theme and can leave dark-on-dark glyphs (UX-DR22).
+    // Re-read the resolved colour now, on the next frame (FOUC), and whenever the
+    // theme class changes.
+    const applyForeground = (): void => {
+      const color = getComputedStyle(el).color;
+      if (color) term.setForeground(color);
+    };
+    applyForeground();
+    const fgFrame = requestAnimationFrame(applyForeground);
+    const themeObserver = new MutationObserver(applyForeground);
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+
     const socket = new TerminalSocket(
       { sessionId, createSocket },
       {
@@ -127,6 +150,8 @@ export function TerminalPane({
     observer.observe(el);
 
     return () => {
+      cancelAnimationFrame(fgFrame);
+      themeObserver.disconnect();
       observer.disconnect();
       socket.close();
       term.dispose();
